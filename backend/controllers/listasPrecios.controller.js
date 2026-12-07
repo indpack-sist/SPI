@@ -1,5 +1,17 @@
 import pool, { executeQuery, executeTransaction } from '../config/database.js';
 
+const normalizarMoneda = (m) => {
+    const raw = String(m || 'PEN').trim().toUpperCase();
+    return raw === '$' || raw === 'USD' ? 'USD' : 'PEN';
+};
+
+const calcularMonedaCabecera = (productos = [], fallback = 'PEN') => {
+    const monedas = [...new Set(productos.map(p => normalizarMoneda(p.moneda)))];
+    if (monedas.length > 1) return 'MIX';
+    if (monedas.length === 1) return monedas[0];
+    return fallback === 'MIX' ? 'MIX' : normalizarMoneda(fallback);
+};
+
 export async function getListasByCliente(req, res) {
     try {
         const { id_cliente } = req.params;
@@ -21,20 +33,26 @@ export async function getDetalleLista(req, res) {
     try {
         const { id } = req.params;
         const sql = `
-            SELECT lpd.*, p.nombre as producto, p.codigo, p.unidad_medida, p.precio_venta as precio_estandar
-            FROM listas_precios_detalle lpd
-            INNER JOIN productos p ON lpd.id_producto = p.id_producto
-            WHERE lpd.id_lista = ?`;
+      
+SELECT lpd.id_detalle_lista, lpd.id_lista, lpd.id_producto,
+       lpd.precio_especial,
+       COALESCE(lpd.moneda, lp.moneda, 'PEN') AS moneda,
+       p.nombre AS producto, p.codigo, p.unidad_medida,
+       p.precio_venta AS precio_estandar
+FROM listas_precios_detalle lpd
+INNER JOIN listas_precios lp ON lpd.id_lista = lp.id_lista
+INNER JOIN productos p ON lpd.id_producto = p.id_producto
+WHERE lpd.id_lista = ?  `;
         const result = await executeQuery(sql, [id]);
         res.json(result);
     } catch (error) {
         res.status(500).json({ success: false, error: error.message });
     }
 }
-
 export async function createListaPrecio(req, res) {
     try {
         const { id_cliente, nombre_lista, moneda, productos } = req.body;
+        const monedaCabecera = normalizarMoneda(moneda || productos?.[0]?.moneda);
         const creadoPor = req.user?.id_empleado ?? null;
         const connection = await pool.getConnection();
         let id_lista;
@@ -43,14 +61,19 @@ export async function createListaPrecio(req, res) {
             await connection.query(`SET @app_user_id = ${creadoPor != null ? Number(creadoPor) : 'NULL'}`);
             const [result] = await connection.execute(
                 'INSERT INTO listas_precios (id_cliente, nombre_lista, moneda, creado_por) VALUES (?, ?, ?, ?)',
-                [id_cliente, nombre_lista, moneda, creadoPor]
+                [id_cliente, nombre_lista, monedaCabecera, creadoPor]
             );
             id_lista = result.insertId;
             if (productos && productos.length > 0) {
-                await connection.query(
-                    'INSERT INTO listas_precios_detalle (id_lista, id_producto, precio_especial) VALUES ?',
-                    [productos.map(prod => [id_lista, prod.id_producto, prod.precio_especial])]
-                );
+                   await connection.query(
+    'INSERT INTO listas_precios_detalle (id_lista, id_producto, precio_especial, moneda) VALUES ?',
+    [productos.map(prod => [
+        id_lista,
+        prod.id_producto,
+        prod.precio_especial,
+        normalizarMoneda(prod.moneda || monedaCabecera)
+    ])]
+);
             }
             await connection.query('SET @app_user_id = NULL');
             await connection.commit();
@@ -71,6 +94,7 @@ export async function updateListaPrecio(req, res) {
     try {
         const { id } = req.params;
         const { nombre_lista, moneda, productos } = req.body;
+         const monedaCabecera = calcularMonedaCabecera(productos, moneda);
         const idEmpleado = req.user?.id_empleado ?? null;
 
         const listaRes = await executeQuery(
@@ -92,41 +116,50 @@ export async function updateListaPrecio(req, res) {
         const nuevoDueno = dueno != null ? dueno : idEmpleado;
 
         const detalleActualRes = await executeQuery(
-            'SELECT id_producto, precio_especial FROM listas_precios_detalle WHERE id_lista = ?',
+            'SELECT id_producto, precio_especial, moneda FROM listas_precios_detalle WHERE id_lista = ?',
             [id]
         );
         const fmt = (n) => {
             const v = parseFloat(n);
             return Number.isNaN(v) ? null : Number(v.toFixed(4));
         };
-        const preciosPrevios = new Map(
-            (detalleActualRes.data || []).map(d => [Number(d.id_producto), fmt(d.precio_especial)])
+        const previosMap = new Map(
+            (detalleActualRes.data || []).map(d => [
+                Number(d.id_producto),
+                { precio: fmt(d.precio_especial), moneda: normalizarMoneda(d.moneda) }
+            ])
         );
 
         const productosNuevos = productos || [];
-        const preciosNuevos = new Map(
-            productosNuevos.map(p => [Number(p.id_producto), fmt(p.precio_especial)])
+        const nuevosMap = new Map(
+            productosNuevos.map(p => [
+                Number(p.id_producto),
+                { precio: fmt(p.precio_especial), moneda: normalizarMoneda(p.moneda || monedaCabecera) }
+            ])
         );
 
         const aInsertar = [];
         const aActualizar = [];
-        for (const [idProd, precioNuevo] of preciosNuevos) {
-            if (!preciosPrevios.has(idProd)) {
-                aInsertar.push([idProd, precioNuevo]);
-            } else if (preciosPrevios.get(idProd) !== precioNuevo) {
-                aActualizar.push([idProd, precioNuevo]);
+        for (const [idProd, nuevo] of nuevosMap) {
+            if (!previosMap.has(idProd)) {
+                aInsertar.push([idProd, nuevo.precio, nuevo.moneda]);
+            } else {
+                const prev = previosMap.get(idProd);
+                if (prev.precio !== nuevo.precio || prev.moneda !== nuevo.moneda) {
+                    aActualizar.push([idProd, nuevo.precio, nuevo.moneda]);
+                }
             }
         }
         const aEliminar = [];
-        for (const idProd of preciosPrevios.keys()) {
-            if (!preciosNuevos.has(idProd)) aEliminar.push(idProd);
+        for (const idProd of previosMap.keys()) {
+            if (!nuevosMap.has(idProd)) aEliminar.push(idProd);
         }
 
         const queries = [];
         queries.push({ sql: `SET @app_user_id = ${idEmpleado != null ? Number(idEmpleado) : 'NULL'}`, params: [] });
         queries.push({
             sql: `UPDATE listas_precios SET nombre_lista = ?, moneda = ?, creado_por = ? WHERE id_lista = ?`,
-            params: [nombre_lista, moneda, nuevoDueno, id]
+            params: [nombre_lista, monedaCabecera, nuevoDueno, id]
         });
         if (aEliminar.length > 0) {
             queries.push({
@@ -134,16 +167,16 @@ export async function updateListaPrecio(req, res) {
                 params: [id, ...aEliminar]
             });
         }
-        for (const [idProd, precio] of aActualizar) {
+        for (const [idProd, precio, monProd] of aActualizar) {
             queries.push({
-                sql: `UPDATE listas_precios_detalle SET precio_especial = ? WHERE id_lista = ? AND id_producto = ?`,
-                params: [precio, id, idProd]
+                sql: `UPDATE listas_precios_detalle SET precio_especial = ?, moneda = ? WHERE id_lista = ? AND id_producto = ?`,
+                params: [precio, monProd, id, idProd]
             });
         }
         if (aInsertar.length > 0) {
             queries.push({
-                sql: `INSERT INTO listas_precios_detalle (id_lista, id_producto, precio_especial) VALUES ${aInsertar.map(() => '(?, ?, ?)').join(', ')}`,
-                params: aInsertar.flatMap(([idProd, precio]) => [id, idProd, precio])
+                sql: `INSERT INTO listas_precios_detalle (id_lista, id_producto, precio_especial, moneda) VALUES ${aInsertar.map(() => '(?, ?, ?, ?)').join(', ')}`,
+                params: aInsertar.flatMap(([idProd, precio, monProd]) => [id, idProd, precio, monProd])
             });
         }
         queries.push({ sql: `SET @app_user_id = NULL`, params: [] });
@@ -168,12 +201,14 @@ export async function getHistorialLista(req, res) {
         const sql = `
             SELECT h.id_historial, h.id_lista, h.id_cliente, h.id_producto,
                    h.precio_anterior, h.precio_nuevo, h.fecha,
-                   lp.nombre_lista, lp.moneda,
+                   lp.nombre_lista,
+                   COALESCE(lpd.moneda, lp.moneda, 'PEN') AS moneda,
                    c.razon_social AS cliente,
                    p.nombre AS producto, p.codigo,
                    e.nombre_completo AS empleado
             FROM listas_precios_historial h
             LEFT JOIN listas_precios lp ON lp.id_lista = h.id_lista
+            LEFT JOIN listas_precios_detalle lpd ON lpd.id_lista = h.id_lista AND lpd.id_producto = h.id_producto
             LEFT JOIN clientes c ON c.id_cliente = h.id_cliente
             LEFT JOIN productos p ON p.id_producto = h.id_producto
             LEFT JOIN empleados e ON e.id_empleado = h.id_empleado
@@ -222,6 +257,7 @@ export async function getListasCompletasByCliente(req, res) {
                 lpd.id_detalle_lista,
                 lpd.id_producto,
                 lpd.precio_especial,
+                COALESCE(lpd.moneda, lp.moneda, 'PEN') AS moneda_detalle,
                 p.nombre AS producto,
                 p.codigo,
                 p.unidad_medida,
@@ -261,6 +297,7 @@ export async function getListasCompletasByCliente(req, res) {
                     id_lista: row.id_lista,
                     id_producto: row.id_producto,
                     precio_especial: row.precio_especial,
+                    moneda: row.moneda_detalle,
                     producto: row.producto,
                     codigo: row.codigo,
                     unidad_medida: row.unidad_medida,

@@ -172,10 +172,36 @@ const formatearMonedaGral = (monto, monedaInput) => {
   }, []);
 
   useEffect(() => {
+    if (productos.length > 0 && detalle.length > 0 && !modoEdicion) {
+      setDetalle(prev => prev.map(item => {
+        if (item.es_producto_libre || !item.id_producto) return item;
+        const prodCat = productos.find(p => Number(p.id_producto) === Number(item.id_producto));
+        if (!prodCat) return item;
+        const precioCat = parseFloat(prodCat.precio_venta || 0);
+        if (precioCat > 0 && parseFloat(item.precio_base) === parseFloat(item.precio_venta)) {
+          const margen = ((parseFloat(item.precio_venta) - precioCat) / precioCat) * 100;
+          return {
+            ...item,
+            precio_base: precioCat,
+            peso_unitario: parseFloat(prodCat.peso_unitario || item.peso_unitario || 0),
+            descuento_porcentaje: margen
+          };
+        }
+        return item;
+      }));
+    }
+  }, [productos]);
+
+  useEffect(() => {
     if (modoEdicion || modoDuplicar) {
       cargarCotizacion();
     }
   }, [id, modoEdicion, modoDuplicar]);
+
+  useEffect(() => {
+    cargarCatalogos();
+    obtenerTipoCambio();
+  }, []);
 
   useEffect(() => {
     if (location.state?.productosPreseleccionados && location.state?.clientePreseleccionado) {
@@ -308,9 +334,10 @@ const formatearMonedaGral = (monto, monedaInput) => {
           }
         }
 
-        if (cotizacion.detalle && cotizacion.detalle.length > 0) {
+if (cotizacion.detalle && cotizacion.detalle.length > 0) {
   setDetalle(cotizacion.detalle.map(item => {
-    const prodCatalogo = productos.find(p => p.id_producto === item.id_producto);
+    const prodCatalogo = productos.find(p => Number(p.id_producto) === Number(item.id_producto));
+    const precioCatalogoOriginal = parseFloat(prodCatalogo?.precio_venta ?? item.precio_base ?? item.precio_unitario ?? 0);
     return {
       id_detalle: item.id_detalle,
       id_producto: item.id_producto || null,
@@ -318,8 +345,10 @@ const formatearMonedaGral = (monto, monedaInput) => {
       producto: item.producto || item.nombre_producto_libre || '',
       unidad_medida: item.unidad_medida || '',
       cantidad: parseFloat(item.cantidad),
-      precio_base: parseFloat(item.precio_base || item.precio_unitario || 0),
+      precio_base: parseFloat(item.precio_base || precioCatalogoOriginal),
+      moneda_base: item.moneda_base || prodCatalogo?.moneda || cotizacion.moneda || 'PEN', // <-- AQUÍ
       precio_venta: parseFloat(item.precio_unitario || 0),
+      moneda: item.moneda || cotizacion.moneda || 'PEN', // <-- AQUÍ
       id_lista_origen: item.id_lista_origen || null,
       precio_lista_snapshot: item.precio_lista_snapshot != null ? parseFloat(item.precio_lista_snapshot) : null,
       descuento_porcentaje: parseFloat(item.descuento_porcentaje || 0),
@@ -339,6 +368,7 @@ const formatearMonedaGral = (monto, monedaInput) => {
       setLoading(false);
     }
   };
+
   const cargarListasPrecios = async (idCliente) => {
     try {
       setLoadingListas(true);
@@ -362,38 +392,38 @@ const formatearMonedaGral = (monto, monedaInput) => {
     }));
   };
 
- const obtenerTipoCambio = async () => {
-  try {
-    setLoadingTC(true);
-    const cached = sessionStorage.getItem('indpack_tipo_cambio');
-    if (cached) {
-      const tc = JSON.parse(cached);
-      setTipoCambio(tc.venta);
-      setTipoCambioFecha(tc.fecha);
-      setFormCabecera(prev => ({ ...prev, tipo_cambio: parseFloat(tc.venta).toFixed(4) }));
-      return;
+  const obtenerTipoCambio = async () => {
+    try {
+      setLoadingTC(true);
+      const cached = sessionStorage.getItem('indpack_tipo_cambio');
+      if (cached) {
+        const tc = JSON.parse(cached);
+        setTipoCambio(tc.venta);
+        setTipoCambioFecha(tc.fecha);
+        setFormCabecera(prev => ({ ...prev, tipo_cambio: parseFloat(tc.venta).toFixed(4) }));
+        return;
+      }
+      const response = await tipoCambioAPI.actualizar();
+      if (response.data.valido) {
+        const tcData = {
+          compra: response.data.compra,
+          venta: response.data.venta,
+          promedio: response.data.promedio,
+          fecha: response.data.fecha,
+          timestamp: Date.now()
+        };
+        sessionStorage.setItem('indpack_tipo_cambio', JSON.stringify(tcData));
+        setTipoCambio(tcData.venta);
+        setTipoCambioFecha(tcData.fecha);
+        setFormCabecera(prev => ({ ...prev, tipo_cambio: parseFloat(tcData.venta).toFixed(4) }));
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoadingTC(false);
     }
-    const response = await tipoCambioAPI.actualizar();
-    if (response.data.valido) {
-      const tcData = {
-        compra: response.data.compra,
-        venta: response.data.venta,
-        promedio: response.data.promedio,
-        fecha: response.data.fecha,
-        timestamp: Date.now()
-      };
-      sessionStorage.setItem('indpack_tipo_cambio', JSON.stringify(tcData));
-      setTipoCambio(tcData.venta);
-      setTipoCambioFecha(tcData.fecha);
-      setFormCabecera(prev => ({ ...prev, tipo_cambio: parseFloat(tcData.venta).toFixed(4) }));
-    }
-  } catch (err) {
-    console.error(err);
-  } finally {
-    setLoadingTC(false);
-  }
-};
-
+  };
+  
   const handleCambioMoneda = (nuevaMoneda) => {
     if (nuevaMoneda === formCabecera.moneda) return;
     const hayPrecios = detalle.some(it => parseFloat(it.precio_venta) > 0 || parseFloat(it.precio_base) > 0);
@@ -412,9 +442,10 @@ const formatearMonedaGral = (monto, monedaInput) => {
       const r = destino === 'USD' ? n / tc : n * tc;
       return parseFloat(r.toFixed(4));
     };
-    setDetalle(prev => prev.map(it => ({
+setDetalle(prev => prev.map(it => ({
       ...it,
       precio_base: convertir(it.precio_base),
+      moneda_base: destino,
       moneda: destino,
       precio_venta: convertir(it.precio_venta),
       precio_lista_snapshot: it.precio_lista_snapshot != null ? convertir(it.precio_lista_snapshot) : it.precio_lista_snapshot
@@ -539,7 +570,7 @@ setFormCabecera(prev => ({
     }
     if (tipo === 'DNI' && !/^\d{8}$/.test(documento)) {
       setErrorApi('El DNI debe tener 8 digitos');
-      return;
+      return;                               
     }
     try {
       setLoadingApi(true);
@@ -620,6 +651,7 @@ setFormCabecera(prev => ({
       unidad_medida: producto.unidad_medida,
       cantidad: 1,
       precio_base: precioVenta,
+      moneda_base: monedaProducto,
       precio_venta: precioVenta,
       moneda: monedaProducto,
       descuento_porcentaje: 0,
@@ -645,10 +677,12 @@ setFormCabecera(prev => ({
       id_producto: null,
       codigo_producto: '',
       producto: '',
-      unidad_medida: '',
+      unidad_medida: 'UND',
       cantidad: 1,
       precio_base: 0,
+      moneda_base: formCabecera.moneda,
       precio_venta: 0,
+      moneda: formCabecera.moneda,
       descuento_porcentaje: 0,
       stock_actual: null,
       peso_unitario: 0,
@@ -658,7 +692,6 @@ setFormCabecera(prev => ({
     };
     setDetalle([...detalle, nuevoItem]);
   };
-
   const handleProductoLibreChange = (index, campo, valor) => {
     const newDetalle = [...detalle];
     newDetalle[index][campo] = valor;
@@ -667,43 +700,68 @@ setFormCabecera(prev => ({
     setDetalle(newDetalle);
   };
 
- const toggleProductoDesdeLista = (prod, monedaLista, idLista) => {
-    const existeIndex = detalle.findIndex(d => d.id_producto === prod.id_producto);
+const toggleProductoDesdeLista = (prod, monedaLista, idLista) => {
+    const existeIndex = detalle.findIndex(d => Number(d.id_producto) === Number(prod.id_producto));
 
     if (existeIndex >= 0) {
       const newDetalle = detalle.filter((_, i) => i !== existeIndex);
       setDetalle(newDetalle);
-    } else {
-      const precioLista = parseFloat(prod.precio_especial);
-      const productoCompleto = productos.find(p => p.id_producto === prod.id_producto);
-      const monedaItem = (monedaLista === '$' || monedaLista === 'USD' || productoCompleto?.moneda === '$' || productoCompleto?.moneda === 'USD') ? 'USD' : 'PEN';
-      const nuevoItem = {
-        id_producto: prod.id_producto,
-        codigo_producto: prod.codigo,
-        producto: prod.producto,
-        unidad_medida: prod.unidad_medida,
-        cantidad: 1,
-        precio_base: precioLista,
-        precio_venta: precioLista,
-        moneda: monedaItem,
-        id_lista_origen: idLista || prod.id_lista || null,
-        precio_lista_snapshot: precioLista,
-        descuento_porcentaje: 0,
-        stock_actual: 0,
-        peso_unitario: parseFloat(productoCompleto?.peso_unitario || 0),
-        es_producto_libre: false,
-        codigo_producto_libre: null,
-        nombre_producto_libre: null
-      };
-      if (detalle.length === 0) {
-        setFormCabecera(prev => ({
-          ...prev,
-          moneda: monedaItem
-        }));
-      }
-      setDetalle([...detalle, nuevoItem]);
+      return;
     }
+
+    const productoCompleto = productos.find(p => Number(p.id_producto) === Number(prod.id_producto));
+
+    // 1. PRECIO BASE = Precio y moneda originales del catálogo
+    const precioCatalogo = parseFloat(
+      prod.precio_estandar ?? productoCompleto?.precio_venta ?? prod.precio_especial ?? 0
+    );
+    const monedaCatalogo = (productoCompleto?.moneda === '$' || productoCompleto?.moneda === 'USD') ? 'USD' : 'PEN';
+
+    // 2. PRECIO VENTA = Precio y moneda originales de la lista
+    const precioLista = parseFloat(prod.precio_especial || 0);
+    const monedaItem = (prod.moneda === '$' || prod.moneda === 'USD' || monedaLista === '$' || monedaLista === 'USD') ? 'USD' : 'PEN';
+
+    // Para calcular el Margen % real si catálogo y lista tienen distinta moneda, se comparan en la misma base
+    const tc = (parseFloat(formCabecera.tipo_cambio) > 1 ? parseFloat(formCabecera.tipo_cambio) : parseFloat(tipoCambio)) || 1;
+    let baseParaMargen = precioCatalogo;
+    if (monedaCatalogo !== monedaItem && tc > 0) {
+      baseParaMargen = monedaItem === 'USD' ? precioCatalogo / tc : precioCatalogo * tc;
+    }
+
+    const margenInicial = baseParaMargen > 0
+      ? ((precioLista - baseParaMargen) / baseParaMargen) * 100
+      : 0;
+
+    const nuevoItem = {
+      id_producto: prod.id_producto,
+      codigo_producto: prod.codigo,
+      producto: prod.producto,
+      unidad_medida: prod.unidad_medida,
+      cantidad: 1,
+      precio_base: precioCatalogo,
+      moneda_base: monedaCatalogo,
+      precio_venta: precioLista,
+      moneda: monedaItem,
+      id_lista_origen: idLista || prod.id_lista || null,
+      precio_lista_snapshot: precioLista,
+      descuento_porcentaje: margenInicial,
+      stock_actual: productoCompleto?.stock_actual ?? 0,
+      peso_unitario: parseFloat(productoCompleto?.peso_unitario || 0),
+      es_producto_libre: false,
+      codigo_producto_libre: null,
+      nombre_producto_libre: null
+    };
+
+    if (detalle.length === 0) {
+      setFormCabecera(prev => ({
+        ...prev,
+        moneda: monedaItem
+      }));
+    }
+
+    setDetalle(prev => [...prev, nuevoItem]);
   };
+
 
   const handlePrecioVentaChange = (index, valor) => {
     const newDetalle = [...detalle];
@@ -729,16 +787,24 @@ setFormCabecera(prev => ({
 
   const handleDescuentoChange = (index, valor) => {
     const newDetalle = [...detalle];
-    const porcentaje = parseFloat(valor) || 0;
-    newDetalle[index].descuento_porcentaje = porcentaje;
-    
-    const precioBase = parseFloat(newDetalle[index].precio_base) || 0;
-    
-    if (precioBase > 0) {
+    newDetalle[index].descuento_porcentaje = valor;
+
+    const porcentaje = parseFloat(valor);
+    let precioBase = parseFloat(newDetalle[index].precio_base) || 0;
+
+    if (!isNaN(porcentaje) && precioBase > 0) {
+      const monedaBase = (newDetalle[index].moneda_base === '$' || newDetalle[index].moneda_base === 'USD') ? 'USD' : 'PEN';
+      const monedaVenta = (newDetalle[index].moneda === '$' || newDetalle[index].moneda === 'USD') ? 'USD' : 'PEN';
+      const tc = (parseFloat(formCabecera.tipo_cambio) > 1 ? parseFloat(formCabecera.tipo_cambio) : parseFloat(tipoCambio)) || 1;
+
+      if (monedaBase !== monedaVenta && tc > 0) {
+        precioBase = monedaVenta === 'USD' ? precioBase / tc : precioBase * tc;
+      }
+
       const nuevoPrecioVenta = precioBase * (1 + (porcentaje / 100));
       newDetalle[index].precio_venta = parseFloat(nuevoPrecioVenta.toFixed(4));
     }
-    
+
     setDetalle(newDetalle);
   };
 
@@ -815,6 +881,10 @@ setFormCabecera(prev => ({
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (loading || submitCooldown.current) return;
+    if (hayMonedasCombinadas) {
+    setError('No se puede guardar la cotización con productos en distinta moneda (S/ y $). Elimina los ítems de una moneda o convierte la cotización.');
+    return;
+  }
 
     submitCooldown.current = true;
     setCooldownActivo(true);
@@ -906,6 +976,13 @@ setFormCabecera(prev => ({
   if (loading && clientes.length === 0) {
     return <Loading variant="form" />;
   }
+
+const monedasEnDetalle = [...new Set(
+    detalle
+      .filter(it => !it.es_producto_libre)
+      .map(it => (it.moneda === '$' || it.moneda === 'USD') ? 'USD' : 'PEN')
+  )];
+  const hayMonedasCombinadas = monedasEnDetalle.length > 1;
 
   const tituloFormulario = modoEdicion ? 'Editar Cotizacion' : modoDuplicar ? 'Duplicar Cotizacion' : 'Nueva Cotizacion';
   const subtituloFormulario = modoEdicion ? 'Modificar cotizacion existente' : modoDuplicar ? 'Crear nueva cotizacion basada en una existente' : 'Emitir cotizacion de venta al cliente';
@@ -1393,7 +1470,7 @@ setFormCabecera(prev => ({
                                           <span className="pg-cell-main pg-truncate" title={prod.producto}>{prod.producto}</span>
                                           <div className="vt-lista-item-meta">
                                             <span className="pg-cell-sub">{prod.codigo}</span>
-                                            <span className="pg-tag is-accent">{lista.moneda} {parseFloat(prod.precio_especial).toFixed(2)}</span>
+                                             <span className="pg-tag is-accent">{(prod.moneda || lista.moneda) === 'USD' ? '$' : 'S/'} {parseFloat(prod.precio_especial).toFixed(2)}</span>
                                           </div>
                                         </div>
                                       </div>
@@ -1595,52 +1672,76 @@ setFormCabecera(prev => ({
     );
   })()}
 </td>
-                          <td>
-                            <input
-                              type="number"
-                              className={`form-input text-right ${item.es_producto_libre ? 'vt-input-muestra' : 'bg-gray-100'}`}
-                              value={item.precio_base}
-                              readOnly={!item.es_producto_libre}
-                              onChange={item.es_producto_libre ? (e) => handleProductoLibreChange(index, 'precio_base', parseFloat(e.target.value) || 0) : undefined}
-                              min="0"
-                              step="0.001"
-
-                            />
-                          </td>
-                          <td>
-                            <input
-  type="text"
-  inputMode="decimal"
-  className="form-input text-right bg-blue-50"
-  value={item.precio_venta}
-  onChange={(e) => {
-    const val = e.target.value.replace(',', '.');
-    if (val === '' || /^\d*\.?\d*$/.test(val)) handlePrecioVentaChange(index, val);
-  }}
-  placeholder="0.000"
-  
-  required={!esMuestra}
-/>
-                          </td>
-                          {esAdmin && (
-                          <td>
-                            <input
-  type="text"
-  className="form-input text-right bg-gray-100"
-  value={parseFloat(item.descuento_porcentaje).toFixed(2)}
-  readOnly
-  tabIndex={-1}
-  style={{ cursor: 'default' }}
-/>
-                          </td>
+                      <td>
+  <div className="flex items-center gap-1">
+    <span className="text-xs font-bold text-muted">
+      {(item.moneda_base || item.moneda || formCabecera.moneda) === 'USD' ? '$' : 'S/'}
+    </span>
+    <input
+      type="number"
+      className={`form-input text-right ${item.es_producto_libre ? 'vt-input-muestra' : 'bg-gray-100'}`}
+      value={item.precio_base}
+      readOnly={!item.es_producto_libre}
+      onChange={item.es_producto_libre ? (e) => handleProductoLibreChange(index, 'precio_base', parseFloat(e.target.value) || 0) : undefined}
+      min="0"
+      step="0.001"
+    />
+  </div>
+</td>
+<td>
+  <div className="flex items-center gap-1">
+    <span className="text-xs font-bold text-primary">
+      {(item.moneda || formCabecera.moneda) === 'USD' ? '$' : 'S/'}
+    </span>
+    <input
+      type="text"
+      inputMode="decimal"
+      className="form-input text-right bg-blue-50"
+      value={item.precio_venta}
+      onChange={(e) => {
+        const val = e.target.value.replace(',', '.');
+        if (val === '' || /^\d*\.?\d*$/.test(val)) handlePrecioVentaChange(index, val);
+      }}
+      placeholder="0.000"
+      required={!esMuestra}
+    />
+  </div>
+</td>
+                    {esAdmin && (
+                            <td>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                className="form-input text-right bg-blue-50"
+                                value={
+                                  typeof item.descuento_porcentaje === 'string'
+                                    ? item.descuento_porcentaje
+                                    : (item.descuento_porcentaje !== '' && item.descuento_porcentaje != null
+                                        ? Number(parseFloat(item.descuento_porcentaje).toFixed(2))
+                                        : '')
+                                }
+                                onChange={(e) => {
+                                  const val = e.target.value.replace(',', '.');
+                                  if (val === '' || val === '-' || /^-?\d*\.?\d*$/.test(val)) {
+                                    handleDescuentoChange(index, val);
+                                  }
+                                }}
+                                onBlur={(e) => {
+                                  const num = parseFloat(e.target.value);
+                                  handleDescuentoChange(index, isNaN(num) ? 0 : parseFloat(num.toFixed(2)));
+                                }}
+                                placeholder="0.00"
+                              />
+                            </td>
                           )}
-                         <td className="text-right font-bold">{formatearMonedaGral(valorVenta, formCabecera.moneda)}</td>
+                          <td className="text-right font-bold">
+                            {formatearMonedaGral(valorVenta, item.moneda || formCabecera.moneda)}
+                          </td>
                           <td>
                             <button
                               type="button"
                               className="btn btn-sm btn-danger"
                               onClick={() => handleEliminarItem(index)}
-                              
                             >
                               <Trash2 size={14} />
                             </button>
@@ -1691,46 +1792,60 @@ setFormCabecera(prev => ({
             )}
           </div>
         </section>
-
-       {detalle.length > 0 && (
-          <section className="pg-panel">
-            <div className="pg-panel-body">
-              <dl className="vt-sum vt-sum-side">
-                {totales.pesoTotal > 0 && (
+{detalle.length > 0 && (
+          hayMonedasCombinadas ? (
+            <section className="pg-panel">
+              <div className="pg-panel-body">
+                <div className="vt-note is-warning">
+                  <AlertCircle size={18} />
                   <div>
-                    <dt><Package size={13} /> Peso total</dt>
-                    <dd className="vt-text-accent">{formatearPeso(totales.pesoTotal)}</dd>
+                    <strong>No se pueden calcular productos con precios de distinta moneda.</strong>
+                    <p>Hay productos en Soles (S/) y Dólares ($). Elimina los ítems de una moneda o convierte la cotización para calcular el Sub total, IGV y Total.</p>
                   </div>
-                )}
-                <div>
-                  <dt>Sub total</dt>
-                  <dd>{formatearMonedaGral(totales.subtotal, formCabecera.moneda)}</dd>
                 </div>
-                <div>
-                  <dt>{TIPOS_IMPUESTO.find(t => t.codigo === formCabecera.tipo_impuesto)?.nombre}</dt>
-                  <dd>{formatearMonedaGral(totales.impuesto, formCabecera.moneda)}</dd>
-                </div>
-                <div className="vt-sum-total">
-                  <dt>Total</dt>
-                  <dd>{formatearMonedaGral(totales.total, formCabecera.moneda)}</dd>
-                </div>
-              </dl>
-            </div>
-          </section>
+              </div>
+            </section>
+          ) : (
+            <section className="pg-panel">
+              <div className="pg-panel-body">
+                <dl className="vt-sum vt-sum-side">
+                  {totales.pesoTotal > 0 && (
+                    <div>
+                      <dt><Package size={13} /> Peso total</dt>
+                      <dd className="vt-text-accent">{formatearPeso(totales.pesoTotal)}</dd>
+                    </div>
+                  )}
+                  <div>
+                    <dt>Sub total</dt>
+                    <dd>{formatearMonedaGral(totales.subtotal, formCabecera.moneda)}</dd>
+                  </div>
+                  <div>
+                    <dt>{TIPOS_IMPUESTO.find(t => t.codigo === formCabecera.tipo_impuesto)?.nombre}</dt>
+                    <dd>{formatearMonedaGral(totales.impuesto, formCabecera.moneda)}</dd>
+                  </div>
+                  <div className="vt-sum-total">
+                    <dt>Total</dt>
+                    <dd>{formatearMonedaGral(totales.total, formCabecera.moneda)}</dd>
+                  </div>
+                </dl>
+              </div>
+            </section>
+          )
         )}
 
         <div className="flex gap-3 justify-end">
           <button type="button" className="btn btn-outline" onClick={() => navigate('/ventas/cotizaciones')}>
             Cancelar
           </button>
-          <button
-            type="submit"
-            className="btn btn-primary btn-lg"
-            disabled={loading || !clienteSeleccionado || detalle.length === 0 || cooldownActivo}
-          >
-            <Save size={20} />
-            {loading ? 'Procesando...' : cooldownActivo ? 'Espere por favor...' : modoEdicion ? 'Actualizar Cotizacion' : 'Guardar Cotizacion'}
-          </button>
+       <button
+  type="submit"
+  className="btn btn-primary btn-lg"
+  disabled={loading || !clienteSeleccionado || detalle.length === 0 || cooldownActivo || hayMonedasCombinadas}
+  title={hayMonedasCombinadas ? 'No se puede guardar con productos en distinta moneda (S/ y $)' : ''}
+>
+  <Save size={20} />
+  {loading ? 'Procesando...' : cooldownActivo ? 'Espere por favor...' : modoEdicion ? 'Actualizar Cotizacion' : 'Guardar Cotizacion'}
+</button>
         </div>
       </form>
       </div>

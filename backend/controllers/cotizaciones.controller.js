@@ -192,7 +192,7 @@ export async function getCotizacionById(req, res) {
           (dc.cantidad * dc.precio_unitario) AS subtotal,
           dc.orden,
           COALESCE(p.codigo, dc.codigo_producto_libre) AS codigo_producto,
-          COALESCE(p.nombre, dc.nombre_producto_libre) AS producto,
+         COALESCE(NULLIF(dc.descripcion, ''), p.nombre, dc.nombre_producto_libre) AS producto,   
           COALESCE(p.unidad_medida, dc.unidad_medida_libre) AS unidad_medida,
           p.stock_actual AS stock_disponible,
           p.requiere_receta,
@@ -449,7 +449,7 @@ export async function createCotizacion(req, res) {
         esMuestra
       ]);
 
-      idCotizacion = result.insertId;
+idCotizacion = result.insertId;
       const values = [];
       const placeholders = detalle.map((item, index) => {
         const esProductoLibre = item.es_producto_libre ? 1 : 0;
@@ -465,6 +465,7 @@ export async function createCotizacion(req, res) {
         values.push(
           idCotizacion,
           esProductoLibre ? null : item.id_producto,
+          esProductoLibre ? null : (item.producto?.trim() || null),
           cantidad,
           precioVenta,
           precioBase,
@@ -479,12 +480,12 @@ export async function createCotizacion(req, res) {
           esProductoLibre ? item.nombre_producto_libre?.trim() : null,
           esProductoLibre ? item.unidad_medida?.trim() || null : null
         );
-        return '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
+        return '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
       }).join(',');
 
       await connection.execute(`
         INSERT INTO detalle_cotizacion (
-          id_cotizacion, id_producto, cantidad, precio_unitario, precio_base,
+          id_cotizacion, id_producto, descripcion, cantidad, precio_unitario, precio_base,
           id_lista_origen, precio_lista_snapshot,
           descuento_porcentaje, orden, valor_venta, subtotal,
           es_producto_libre, codigo_producto_libre, nombre_producto_libre, unidad_medida_libre
@@ -664,7 +665,8 @@ if (moneda !== 'PEN') {
       params: [id]
     });
 
-    const detalleCotizacionValues = detalle.map((item, i) => {
+
+const detalleCotizacionValues = detalle.map((item, i) => {
       const esProductoLibre = item.es_producto_libre ? 1 : 0;
       const cantidad = parseFloat(item.cantidad || 0);
       const precioBase = parseFloat(item.precio_base || 0);
@@ -680,6 +682,7 @@ if (moneda !== 'PEN') {
       return [
         id,
         esProductoLibre ? null : item.id_producto,
+        esProductoLibre ? null : ((item.descripcion || item.producto || item.nombre)?.trim() || null),
         cantidad, precioVenta, precioBase,
         idListaOrigen, precioListaSnapshot,
         pctComision, montoComision, pctDescuento, i + 1,
@@ -694,21 +697,24 @@ if (moneda !== 'PEN') {
     if (detalleCotizacionValues.length > 0) {
       queries.push({
         sql: `INSERT INTO detalle_cotizacion (
-                id_cotizacion, id_producto, cantidad, precio_unitario, precio_base,
+                id_cotizacion, id_producto, descripcion, cantidad, precio_unitario, precio_base,
                 id_lista_origen, precio_lista_snapshot,
                 porcentaje_comision, monto_comision, descuento_porcentaje, orden,
                 valor_venta, subtotal,
                 es_producto_libre, codigo_producto_libre, nombre_producto_libre, unidad_medida_libre
-              ) VALUES ${detalleCotizacionValues.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+              ) VALUES ${detalleCotizacionValues.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
         params: detalleCotizacionValues.flat()
       });
     }
 
-    if (cotActual.convertida_venta === 1 && cotActual.id_orden_venta) {
-      const idOrden = cotActual.id_orden_venta;
+    const ordenVinculadaRes = await executeQuery(
+      "SELECT id_orden_venta, stock_reservado FROM ordenes_venta WHERE id_cotizacion = ? AND estado != 'Cancelada' ORDER BY id_orden_venta DESC LIMIT 1",
+      [id]
+    );
 
-      const ordenCheck = await executeQuery('SELECT stock_reservado FROM ordenes_venta WHERE id_orden_venta = ?', [idOrden]);
-      const stockReservado = ordenCheck.data.length > 0 && ordenCheck.data[0].stock_reservado === 1;
+    if (ordenVinculadaRes.success && ordenVinculadaRes.data.length > 0) {
+      const idOrden = ordenVinculadaRes.data[0].id_orden_venta;
+      const stockReservado = ordenVinculadaRes.data[0].stock_reservado === 1;
 
       const detalleAnteriorOV = stockReservado
         ? (await executeQuery('SELECT id_producto, cantidad FROM detalle_orden_venta WHERE id_orden_venta = ?', [idOrden])).data
@@ -755,12 +761,17 @@ if (moneda !== 'PEN') {
         const precioListaSnapshot = (item.precio_lista_snapshot === null || item.precio_lista_snapshot === undefined || item.precio_lista_snapshot === '')
           ? null
           : parseFloat(item.precio_lista_snapshot);
-        return [idOrden, item.id_producto, cantidad, precioVenta, precioBase, idListaOrigen, precioListaSnapshot, pctComision, montoComision, pctDescuento, stockReservado ? 1 : 0, index + 1];
+        return [
+          idOrden,
+          item.id_producto,
+          (item.descripcion || item.producto || item.nombre)?.trim() || null,
+          cantidad, precioVenta, precioBase, idListaOrigen, precioListaSnapshot, pctComision, montoComision, pctDescuento, stockReservado ? 1 : 0, index + 1
+        ];
       });
 
       if (detalleOrdenValues.length > 0) {
         queries.push({
-          sql: `INSERT INTO detalle_orden_venta (id_orden_venta, id_producto, cantidad, precio_unitario, precio_base, id_lista_origen, precio_lista_snapshot, porcentaje_comision, monto_comision, descuento_porcentaje, stock_reservado, orden) VALUES ${detalleOrdenValues.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
+          sql: `INSERT INTO detalle_orden_venta (id_orden_venta, id_producto, descripcion, cantidad, precio_unitario, precio_base, id_lista_origen, precio_lista_snapshot, porcentaje_comision, monto_comision, descuento_porcentaje, stock_reservado, orden) VALUES ${detalleOrdenValues.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}`,
           params: detalleOrdenValues.flat()
         });
       }
@@ -788,6 +799,7 @@ if (moneda !== 'PEN') {
         }
       }
     }
+
 
     const txResult = await executeTransaction(queries);
     if (!txResult.success) {
@@ -1155,7 +1167,7 @@ export async function descargarPDFCotizacion(req, res) {
 
     const cotizacion = cotizacionResult.data[0];
 
-    const detalleResult = await executeQuery(`
+   const detalleResult = await executeQuery(`
   SELECT
     dc.id_detalle,
     dc.cantidad,
@@ -1169,7 +1181,7 @@ export async function descargarPDFCotizacion(req, res) {
     (dc.cantidad * dc.precio_unitario) AS total,
     dc.orden,
     COALESCE(p.codigo, dc.codigo_producto_libre)      AS codigo_producto,
-    COALESCE(p.nombre, dc.nombre_producto_libre)      AS producto,
+      COALESCE(NULLIF(dc.descripcion, ''), p.nombre, dc.nombre_producto_libre) AS producto,
     COALESCE(p.unidad_medida, dc.unidad_medida_libre) AS unidad_medida
   FROM detalle_cotizacion dc
   LEFT JOIN productos p ON dc.id_producto = p.id_producto

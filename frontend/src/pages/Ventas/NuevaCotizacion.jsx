@@ -5,7 +5,7 @@ import {
   Calculator, FileText, Building,
   Calendar, RefreshCw, AlertCircle, Info, Lock, ExternalLink,
   Building2, User, Loader, CheckCircle, CreditCard, DollarSign, MapPin, 
-  Package, Check, ChevronDown, ChevronUp, GripVertical, FlaskConical
+  Package, Check, ChevronDown, ChevronUp, FlaskConical, Edit2, X
 } from 'lucide-react';
 import Alert from '../../components/UI/Alert';
 import Loading from '../../components/UI/Loading';
@@ -16,13 +16,19 @@ import { cotizacionesAPI, clientesAPI, productosAPI, empleadosAPI, tipoCambioAPI
 
 import { useAuth } from '../../context/AuthContext';
 import './Ventas.css';
-import useReordenarFilas from '../../hooks/useReordenarFilas';
+
 
 const TIPOS_IMPUESTO = [
   { codigo: 'IGV', nombre: 'IGV 18%', porcentaje: 18.00 },
   { codigo: 'EXONERADO', nombre: 'Exonerado 0%', porcentaje: 0.00 },
   { codigo: 'INAFECTO', nombre: 'Inafecto 0%', porcentaje: 0.00 }
 ];
+
+const handleDescripcionChange = (index, valor) => {
+    const newDetalle = [...detalle];
+    newDetalle[index].producto = valor;
+    setDetalle(newDetalle);
+  };
 
 const PLAZOS_PAGO = [
   'Contado',
@@ -138,16 +144,33 @@ function NuevaCotizacion() {
   const [direccionesCliente, setDireccionesCliente] = useState([]);
   const [estadoCredito, setEstadoCredito] = useState(null);
   const [detalle, setDetalle] = useState([]);
-  const {
-    indiceArrastrado,
-    iniciarArrastre,
-    moverDuranteArrastre,
-    finalizarArrastre,
-    cancelarArrastre
-  } = useReordenarFilas(setDetalle);
+ 
   const [totales, setTotales] = useState({ subtotal: 0, impuesto: 0, total: 0 });
     
   const [fechaVencimientoCalculada, setFechaVencimientoCalculada] = useState('');
+ const [indiceEditandoNombre, setIndiceEditandoNombre] = useState(null);
+  const [nombreTemporal, setNombreTemporal] = useState('');
+
+  const iniciarEdicionNombre = (index, nombreActual) => {
+    setIndiceEditandoNombre(index);
+    setNombreTemporal(nombreActual || '');
+  };
+
+  const confirmarEdicionNombre = (index) => {
+    const limpio = nombreTemporal.trim();
+    if (limpio) {
+      const newDetalle = [...detalle];
+      newDetalle[index].producto = limpio;
+      setDetalle(newDetalle);
+    }
+    setIndiceEditandoNombre(null);
+    setNombreTemporal('');
+  };
+
+  const cancelarEdicionNombre = () => {
+    setIndiceEditandoNombre(null);
+    setNombreTemporal('');
+  };
 
   const formatearNumero = (valor) => {
     return new Intl.NumberFormat('en-US', { 
@@ -912,20 +935,22 @@ const toggleProductoDesdeLista = (prod, monedaLista, idLista) => {
           const precioVenta = parseFloat(item.precio_venta) || 0;
           const precioBase = parseFloat(item.precio_base) || precioVenta;
 
-          return {
-  id_producto: item.es_producto_libre ? null : item.id_producto,
-  es_producto_libre: item.es_producto_libre || false,
-  codigo_producto_libre: item.es_producto_libre ? item.codigo_producto_libre?.trim() : null,
-  nombre_producto_libre: item.es_producto_libre ? item.nombre_producto_libre?.trim() : null,
-  unidad_medida: item.unidad_medida || null,
-  cantidad: parseFloat(item.cantidad),
-  precio_base: precioBase,
-  precio_venta: precioVenta,
-  id_lista_origen: item.es_producto_libre ? null : (item.id_lista_origen || null),
-  precio_lista_snapshot: item.precio_lista_snapshot != null ? parseFloat(item.precio_lista_snapshot) : null,
-  descuento_porcentaje: parseFloat(item.descuento_porcentaje) || 0,
-  orden: index + 1
-};
+return {
+            id_producto: item.es_producto_libre ? null : item.id_producto,
+            producto: item.es_producto_libre ? null : item.producto?.trim(),
+            descripcion: item.es_producto_libre ? null : item.producto?.trim(),
+            es_producto_libre: item.es_producto_libre || false,
+            codigo_producto_libre: item.es_producto_libre ? item.codigo_producto_libre?.trim() : null,
+            nombre_producto_libre: item.es_producto_libre ? item.nombre_producto_libre?.trim() : null,
+            unidad_medida: item.unidad_medida || null,
+            cantidad: parseFloat(item.cantidad),
+            precio_base: precioBase,
+            precio_venta: precioVenta,
+            id_lista_origen: item.es_producto_libre ? null : (item.id_lista_origen || null),
+            precio_lista_snapshot: item.precio_lista_snapshot != null ? parseFloat(item.precio_lista_snapshot) : null,
+            descuento_porcentaje: parseFloat(item.descuento_porcentaje) || 0,
+            orden: index + 1
+          };
         })
       };
       let response;
@@ -1544,61 +1569,35 @@ const monedasEnDetalle = [...new Set(
               </div>
             </div>
           </div>
-          <div className="pg-panel-body">
+         <div className="pg-panel-body">
             {detalle.length > 0 ? (
-              <div>
-                {modoEdicion && detalle.length > 1 && (
-                  <div className={`product-reorder-help mb-3 flex items-center gap-2 rounded-lg border px-3 py-2 text-sm ${indiceArrastrado !== null ? 'is-active' : ''}`}>
-                    <GripVertical size={17} />
-                    {indiceArrastrado !== null
-                      ? <>Moviendo <strong>{detalle[indiceArrastrado]?.producto || 'producto'}</strong> · Posición {indiceArrastrado + 1} de {detalle.length}</>
-                      : <>Arrastra cada producto desde el asa para cambiar el orden que tendrá en el PDF.</>}
-                  </div>
-                )}
-                <div className="overflow-x-auto">
+              <div className="overflow-x-auto">
                 <table className="table">
                   <thead>
-  <tr>
-    {modoEdicion && <th aria-label="Reordenar"></th>}
-    <th>Codigo</th>
-    <th>Descripcion</th>
-    <th className="text-right">Cantidad</th>
-    <th>UM</th>
-    <th className="text-right">Peso Total</th>
-    <th className="text-right">P. Base</th>
-    <th className="text-right">P. Venta</th>
-    {esAdmin && <th className="text-right">Margen %</th>}
-    <th className="text-right">Subtotal</th>
-    <th></th>
-  </tr>
-</thead>
+                    <tr>
+                      <th>Codigo</th>
+                      <th>Descripcion</th>
+                      <th className="text-right">Cantidad</th>
+                      <th>UM</th>
+                      <th className="text-right">Peso Total</th>
+                      <th className="text-right">P. Base</th>
+                      <th className="text-right">P. Venta</th>
+                      {esAdmin && <th className="text-right">Margen %</th>}
+                      <th className="text-right">Subtotal</th>
+                      <th></th>
+                    </tr>
+                  </thead>
                   <tbody>
                     {detalle.map((item, index) => {
                       const precioVenta = parseFloat(item.precio_venta) || 0;
                       const valorVenta = item.cantidad * precioVenta;
+                      const editandoEsteNombre = indiceEditandoNombre === index;
+
                       return (
                         <tr
                           key={item.id_detalle || item.id_producto || `libre-${index}`}
-                          className={`${item.es_producto_libre ? 'bg-amber-50' : ''} product-row-draggable ${indiceArrastrado === index ? 'is-dragging' : ''}`}
-                          onDragOver={modoEdicion ? (event) => moverDuranteArrastre(event, index) : undefined}
-                          onDrop={modoEdicion ? finalizarArrastre : undefined}
+                          className={item.es_producto_libre ? 'bg-amber-50' : ''}
                         >
-                          {modoEdicion && (
-                            <td>
-                              <span
-                                draggable
-                                role="button"
-                                tabIndex={0}
-                                title="Arrastrar para reordenar"
-                                aria-label={`Mover ${item.producto || 'producto'}`}
-                                className="pg-iconbtn vt-drag"
-                                onDragStart={(event) => iniciarArrastre(event, index)}
-                                onDragEnd={cancelarArrastre}
-                              >
-                                <GripVertical size={19} />
-                              </span>
-                            </td>
-                          )}
                           <td className="font-mono text-sm">
                             {item.es_producto_libre ? (
                               <input
@@ -1607,7 +1606,6 @@ const monedasEnDetalle = [...new Set(
                                 value={item.codigo_producto_libre || ''}
                                 onChange={(e) => handleProductoLibreChange(index, 'codigo_producto_libre', e.target.value)}
                                 placeholder="Cod. muestra"
-                                
                                 required
                               />
                             ) : (
@@ -1623,26 +1621,70 @@ const monedasEnDetalle = [...new Set(
                                 value={item.nombre_producto_libre || ''}
                                 onChange={(e) => handleProductoLibreChange(index, 'nombre_producto_libre', e.target.value)}
                                 placeholder="Nombre del producto muestra"
-                                
                                 required
                               />
+                            ) : editandoEsteNombre ? (
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  className="form-input"
+                                  style={{ minWidth: '260px' }}
+                                  value={nombreTemporal}
+                                  onChange={(e) => setNombreTemporal(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.preventDefault();
+                                      confirmarEdicionNombre(index);
+                                    } else if (e.key === 'Escape') {
+                                      cancelarEdicionNombre();
+                                    }
+                                  }}
+                                  autoFocus
+                                />
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-success"
+                                  onClick={() => confirmarEdicionNombre(index)}
+                                  title="Confirmar nombre"
+                                >
+                                  <Check size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-outline"
+                                  onClick={cancelarEdicionNombre}
+                                  title="Cancelar"
+                                >
+                                  <X size={14} />
+                                </button>
+                              </div>
                             ) : (
-                              item.producto
+                              <div className="flex items-center justify-between gap-2">
+                                <span>{item.producto}</span>
+                                <button
+                                  type="button"
+                                  className="pg-iconbtn"
+                                  onClick={() => iniciarEdicionNombre(index, item.producto)}
+                                  title="Editar nombre del producto"
+                                  aria-label={`Editar nombre de ${item.producto}`}
+                                >
+                                  <Edit2 size={14} />
+                                </button>
+                              </div>
                             )}
                           </td>
                           <td>
                             <input
-  type="text"
-  inputMode="decimal"
-  className="form-input text-right"
-  value={item.cantidad}
-  onChange={(e) => {
-    const val = e.target.value.replace(',', '.');
-    if (val === '' || /^\d*\.?\d*$/.test(val)) handleCantidadChange(index, val);
-  }}
-  
-  required
-/>
+                              type="text"
+                              inputMode="decimal"
+                              className="form-input text-right"
+                              value={item.cantidad}
+                              onChange={(e) => {
+                                const val = e.target.value.replace(',', '.');
+                                if (val === '' || /^\d*\.?\d*$/.test(val)) handleCantidadChange(index, val);
+                              }}
+                              required
+                            />
                           </td>
                           <td className="text-sm text-muted">
                             {item.es_producto_libre ? (
@@ -1653,61 +1695,60 @@ const monedasEnDetalle = [...new Set(
                                 value={item.unidad_medida || ''}
                                 onChange={(e) => handleProductoLibreChange(index, 'unidad_medida', e.target.value)}
                                 placeholder="UM"
-                                
                               />
                             ) : (
                               item.unidad_medida
                             )}
                           </td>
                           <td className="text-right text-sm">
-  {(() => {
-    const peso = parseFloat(item.peso_unitario || 0);
-    if (peso === 0) return <span className="text-muted">—</span>;
-    const pesoTotal = item.cantidad * peso;
-    return (
-      <div>
-        <span className="font-bold">{formatearPeso(pesoTotal)}</span>
-        <div className="pg-cell-sub">{formatearPeso(peso)}/u</div>
-      </div>
-    );
-  })()}
-</td>
-                      <td>
-  <div className="flex items-center gap-1">
-    <span className="text-xs font-bold text-muted">
-      {(item.moneda_base || item.moneda || formCabecera.moneda) === 'USD' ? '$' : 'S/'}
-    </span>
-    <input
-      type="number"
-      className={`form-input text-right ${item.es_producto_libre ? 'vt-input-muestra' : 'bg-gray-100'}`}
-      value={item.precio_base}
-      readOnly={!item.es_producto_libre}
-      onChange={item.es_producto_libre ? (e) => handleProductoLibreChange(index, 'precio_base', parseFloat(e.target.value) || 0) : undefined}
-      min="0"
-      step="0.001"
-    />
-  </div>
-</td>
-<td>
-  <div className="flex items-center gap-1">
-    <span className="text-xs font-bold text-primary">
-      {(item.moneda || formCabecera.moneda) === 'USD' ? '$' : 'S/'}
-    </span>
-    <input
-      type="text"
-      inputMode="decimal"
-      className="form-input text-right bg-blue-50"
-      value={item.precio_venta}
-      onChange={(e) => {
-        const val = e.target.value.replace(',', '.');
-        if (val === '' || /^\d*\.?\d*$/.test(val)) handlePrecioVentaChange(index, val);
-      }}
-      placeholder="0.000"
-      required={!esMuestra}
-    />
-  </div>
-</td>
-                    {esAdmin && (
+                            {(() => {
+                              const peso = parseFloat(item.peso_unitario || 0);
+                              if (peso === 0) return <span className="text-muted">—</span>;
+                              const pesoTotal = item.cantidad * peso;
+                              return (
+                                <div>
+                                  <span className="font-bold">{formatearPeso(pesoTotal)}</span>
+                                  <div className="pg-cell-sub">{formatearPeso(peso)}/u</div>
+                                </div>
+                              );
+                            })()}
+                          </td>
+                          <td>
+                            <div className="flex items-center gap-1">
+                              <span className="text-xs font-bold text-muted">
+                                {(item.moneda_base || item.moneda || formCabecera.moneda) === 'USD' ? '$' : 'S/'}
+                              </span>
+                              <input
+                                type="number"
+                                className={`form-input text-right ${item.es_producto_libre ? 'vt-input-muestra' : 'bg-gray-100'}`}
+                                value={item.precio_base}
+                                readOnly={!item.es_producto_libre}
+                                onChange={item.es_producto_libre ? (e) => handleProductoLibreChange(index, 'precio_base', parseFloat(e.target.value) || 0) : undefined}
+                                min="0"
+                                step="0.001"
+                              />
+                            </div>
+                          </td>
+                          <td>
+                            <div className="flex items-center gap-1">
+                              <span className="text-xs font-bold text-primary">
+                                {(item.moneda || formCabecera.moneda) === 'USD' ? '$' : 'S/'}
+                              </span>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                className="form-input text-right bg-blue-50"
+                                value={item.precio_venta}
+                                onChange={(e) => {
+                                  const val = e.target.value.replace(',', '.');
+                                  if (val === '' || /^\d*\.?\d*$/.test(val)) handlePrecioVentaChange(index, val);
+                                }}
+                                placeholder="0.000"
+                                required={!esMuestra}
+                              />
+                            </div>
+                          </td>
+                          {esAdmin && (
                             <td>
                               <input
                                 type="text"
@@ -1751,7 +1792,6 @@ const monedasEnDetalle = [...new Set(
                     })}
                   </tbody>
                 </table>
-                </div>
               </div>
             ) : (
               <div className="pg-empty vt-empty-dashed">
@@ -1764,7 +1804,6 @@ const monedasEnDetalle = [...new Set(
                         type="button"
                         className="btn btn-outline btn-warning"
                         onClick={handleAgregarProductoLibre}
-
                       >
                         <Plus size={20} /> Producto Muestra
                       </button>
@@ -1772,7 +1811,6 @@ const monedasEnDetalle = [...new Set(
                         type="button"
                         className="btn btn-outline"
                         onClick={() => setModalProductoOpen(true)}
-                        
                       >
                         <Plus size={20} /> Desde Inventario
                       </button>
@@ -1782,7 +1820,6 @@ const monedasEnDetalle = [...new Set(
                       type="button"
                       className="btn btn-primary"
                       onClick={() => setModalProductoOpen(true)}
-                      
                     >
                       <Plus size={20} /> Agregar Primer Producto
                     </button>

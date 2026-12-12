@@ -222,28 +222,44 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
     setModalNota({ factura });
   };
 
+  const esNotaDebito = notaTipo === '08';
   const esDisminucion = notaTipo === '07' && notaMotivo === '09';
-  const itemsDisminucion = Object.values(notaItems)
-    .filter((it) => it.seleccionado && Number(it.disminucion_valor) > 0)
-    .map((it) => ({
-      id_detalle_ref: it.id_detalle_ref,
-      cantidad: Number(it.cantidad),
-      disminucion_valor: Number(it.disminucion_valor)
-    }));
+  const permiteSeleccionItems = !!modalNota?.factura;
+  const controlSaldo09 = esDisminucion;
+
+const itemsDisminucion = Object.values(notaItems)
+  .filter((it) => it.seleccionado && Number(it.disminucion_valor) > 0)
+  .map((it) => ({
+    id_detalle_ref: it.id_detalle_ref,
+    codigo: it.codigo,
+    cantidad: Number(it.cantidad),
+    disminucion_valor: Number(it.disminucion_valor)
+  }));
+
+  const itemNotaValido = (it) => {
+    const cant = Number(it.cantidad);
+    const val = Number(it.disminucion_valor);
+    if (!(cant > 0 && cant <= Number(it.cantidad_original))) return false;
+    if (!(val > 0)) return false;
+    if (!esNotaDebito && val > Number(it.valor_unitario_original) + 1e-6) return false;
+    if (controlSaldo09 && cant * val > Number(it.valor_disponible) + 0.000001) return false;
+    return true;
+  };
+
   const itemsDisminucionValidos = Object.values(notaItems)
     .filter((it) => it.seleccionado)
-    .every((it) => Number(it.cantidad) > 0
-      && Number(it.cantidad) <= Number(it.cantidad_original)
-      && Number(it.disminucion_valor) > 0
-      && Number(it.disminucion_valor) <= Number(it.valor_unitario_original)
-      && Number(it.cantidad) * Number(it.disminucion_valor) <= Number(it.valor_disponible) + 0.000001);
-  const payloadDisminucion = esDisminucion ? {
+    .every(itemNotaValido);
+
+  const payloadDisminucion = permiteSeleccionItems ? {
     modo: notaModo,
     ...(notaModo === 'item' ? { items: itemsDisminucion } : { monto_global: Number(notaMontoGlobal) })
   } : {};
-  const disminucionValida = !esDisminucion || (notaModo === 'item'
+
+  const disminucionValida = !permiteSeleccionItems || (notaModo === 'item'
     ? itemsDisminucion.length > 0 && itemsDisminucionValidos
-    : Number(notaMontoGlobal) > 0 && Number(notaMontoGlobal) <= Number(notaCatalogo?.saldoDisponible || 0));
+    : Number(notaMontoGlobal) > 0 && (esNotaDebito || Number(notaMontoGlobal) <= Number(notaCatalogo?.saldoDisponible || 0)));
+
+
 
   const handleEmitirNota = async () => {
     const r = await tras(() => sunatAPI.emitirNota({
@@ -300,37 +316,132 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
     return () => { cancel = true; };
   }, [modalEmitir, orden?.id_orden_venta]);
 
-  useEffect(() => {
-    if (!modalNota?.factura || !esDisminucion) return undefined;
+
+
+useEffect(() => {
+    if (!modalNota?.factura) return undefined;
     let cancel = false;
-    setNotaCatalogoLoading(true); setNotaPreviewError(null);
+    setNotaCatalogoLoading(true);
+    setNotaPreviewError(null);
+    setNotaEditando(null);
+
+    const construirItems = (lista) => Object.fromEntries((lista || []).map((it, idx) => {
+      const idRef = it.id_detalle_ref || it.id_detalle || idx + 1;
+      const cantOrig = Number(it.cantidad_original ?? it.cantidad ?? 0);
+      const valOrig = Number(it.valor_unitario_original ?? it.valor_unitario ?? it.precio_unitario ?? 0);
+      return [idRef, {
+        ...it,
+        id_detalle_ref: idRef,
+        codigo: it.codigo || it.codigo_producto || '-',
+        descripcion: it.descripcion || it.nombre_producto || it.producto || '-',
+        codigo_unidad_sunat: it.codigo_unidad_sunat || 'NIU',
+        codigo_afectacion_igv: it.codigo_afectacion_igv || '10',
+        seleccionado: false,
+        cantidad_original: cantOrig,
+        cantidad: cantOrig,
+        valor_unitario_original: valOrig,
+        valor_disponible: Number(it.valor_disponible ?? (cantOrig * valOrig)),
+        disminucion_valor: String(valOrig || '')
+      }];
+    }));
+
     sunatAPI.previewNota({
       id_factura_ref: modalNota.factura.id_factura,
-      tipo: notaTipo, motivo_codigo: notaMotivo, solo_catalogo: true
+      tipo: notaTipo,
+      motivo_codigo: notaMotivo,
+      solo_catalogo: true
     }).then((r) => {
       if (cancel) return;
       setNotaCatalogo(r.data);
-      setNotaItems(Object.fromEntries((r.data?.itemsFactura || []).map((it) => [it.id_detalle_ref, {
-        ...it, seleccionado: false, cantidad_original: it.cantidad, cantidad: it.cantidad, disminucion_valor: ''
-      }])));
-    }).catch((e) => { if (!cancel) setNotaPreviewError(errorMsg(e)); })
-      .finally(() => { if (!cancel) setNotaCatalogoLoading(false); });
+      const lista = (Array.isArray(r.data?.itemsFactura) && r.data.itemsFactura.length > 0)
+        ? r.data.itemsFactura
+        : (orden?.detalle || []);
+      setNotaItems(construirItems(lista));
+    }).catch(() => {
+      if (cancel) return;
+      setNotaItems(construirItems(orden?.detalle || []));
+    }).finally(() => {
+      if (!cancel) setNotaCatalogoLoading(false);
+    });
+
     return () => { cancel = true; };
-  }, [modalNota, esDisminucion, notaTipo, notaMotivo]);
+  }, [modalNota, notaTipo, notaMotivo, orden?.detalle]);
+
+
+
+const itemsSeleccionados = Object.values(notaItems || {})
+    .filter((it) => Boolean(it?.seleccionado))
+    .map((it) => {
+      const cantRaw = Number(it.cantidad ?? it.cantidad_original ?? 0);
+      const cantidad = cantRaw > 0 ? cantRaw : Number(it.cantidad_original ?? 1);
+
+      const valRaw = (it.disminucion_valor !== '' && it.disminucion_valor !== undefined && it.disminucion_valor !== null)
+        ? Number(it.disminucion_valor)
+        : NaN;
+      const valorUnit = (!Number.isNaN(valRaw) && valRaw > 0)
+        ? valRaw
+        : Number(it.valor_unitario_original ?? it.valor_unitario ?? it.precio_unitario ?? 0);
+
+      return {
+        id_detalle_ref: it.id_detalle_ref,
+        codigo: it.codigo,
+        cantidad,
+        disminucion_valor: valorUnit
+      };
+    });
+
+  const firmaSeleccion = JSON.stringify(itemsSeleccionados);
 
   useEffect(() => {
     if (!modalNota?.factura || notaStep !== 2) return undefined;
     let cancel = false;
-    setNotaPreviewLoading(true); setNotaPreviewError(null);
+    setNotaPreviewLoading(true);
+    setNotaPreviewError(null);
+
+    const payloadItems = (typeof notaAlcance !== 'undefined' && notaAlcance === 'global')
+      ? { modo: 'global', monto_global: Number((typeof notaMontoGlobal !== 'undefined' ? notaMontoGlobal : 0) || 0) }
+      : { modo: 'item', items: itemsSeleccionados };
+
     sunatAPI.previewNota({
-      id_factura_ref: modalNota.factura.id_factura, tipo: notaTipo, motivo_codigo: notaMotivo,
-      ...payloadDisminucion
+      id_factura_ref: modalNota.factura.id_factura,
+      tipo: notaTipo,
+      motivo_codigo: notaMotivo,
+      ...payloadItems
     })
       .then((r) => { if (!cancel) setNotaPreview(r.data); })
       .catch((e) => { if (!cancel) setNotaPreviewError(errorMsg(e)); })
       .finally(() => { if (!cancel) setNotaPreviewLoading(false); });
+
     return () => { cancel = true; };
-  }, [modalNota, notaStep, notaTipo, notaMotivo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modalNota, notaStep, notaTipo, notaMotivo, firmaSeleccion]);
+
+
+  useEffect(() => {
+    if (!modalNota?.factura || notaStep !== 2) return undefined;
+    let cancel = false;
+    setNotaPreviewLoading(true);
+    setNotaPreviewError(null);
+
+    const payloadItems = (typeof notaAlcance !== 'undefined' && notaAlcance === 'global')
+      ? { modo: 'global', monto_global: Number((typeof notaMontoGlobal !== 'undefined' ? notaMontoGlobal : 0) || 0) }
+      : { modo: 'item', items: itemsSeleccionados };
+
+    sunatAPI.previewNota({
+      id_factura_ref: modalNota.factura.id_factura,
+      tipo: notaTipo,
+      motivo_codigo: notaMotivo,
+      ...payloadItems
+    })
+      .then((r) => { if (!cancel) setNotaPreview(r.data); })
+      .catch((e) => { if (!cancel) setNotaPreviewError(errorMsg(e)); })
+      .finally(() => { if (!cancel) setNotaPreviewLoading(false); });
+
+    return () => { cancel = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modalNota, notaStep, notaTipo, notaMotivo, firmaSeleccion]);
+
+
 
   if (soloLectura && comprobantes.length === 0) return null;
 
@@ -443,425 +554,11 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
         </div>
       )}
 
-      <Modal
-        isOpen={modalEmitir}
-        onClose={() => !procesando && setModalEmitir(false)}
-        title={emitStep === 1 ? 'Emitir factura electrónica (SEE)' : 'Preliminar de Factura electrónica'}
-        size="xl"
-      >
-        {emitStep === 1 && (
-        <div className="vt-sy-3 text-sm">
-          <p className="text-muted text-xs">Completa los datos del comprobante. En el siguiente paso verás el preliminar exacto que se declarará a SUNAT.</p>
-
-          <div className="grid grid-cols-2 vt-md-cols-4 gap-2">
-            <div className="bg-gray-50 rounded p-2">
-              <div className="vt-fs-10 text-muted uppercase">Comprobante</div>
-              <div className="font-semibold">Factura electrónica (01)</div>
-              <div className="font-mono text-xs">Serie FE01</div>
-            </div>
-            <div className="bg-gray-50 rounded p-2">
-              <div className="vt-fs-10 text-muted uppercase">Fecha de emisión</div>
-              <input
-                type="date"
-                className="form-input w-full text-sm font-semibold vt-py-05 vt-px-1 bg-white"
-                value={fechaEmision}
-                min={minISO}
-                max={hoyISO}
-                onChange={(e) => setFechaEmision(e.target.value)}
-                disabled={procesando}
-              />
-              {fechaEmision !== hoyISO && (
-                <div className="vt-fs-10 text-amber-600 vt-mt-05">Retro-fechada al {fechaFmt(fechaEmision)} (dentro del plazo).</div>
-              )}
-              {ultimaFechaEmitida && ultimaFechaEmitida >= hoyISO && (
-                <div className="vt-fs-10 text-muted vt-mt-05">Ya existe una factura con fecha {fechaFmt(ultimaFechaEmitida)}: no se puede retro-fechar.</div>
-              )}
-            </div>
-            <div className="bg-gray-50 rounded p-2">
-              <div className="vt-fs-10 text-muted uppercase">Moneda</div>
-              <div className="font-semibold">{orden?.moneda === 'USD' ? 'Dólares (USD)' : 'Soles (PEN)'}</div>
-            </div>
-            <div className="bg-gray-50 rounded p-2">
-              <div className="vt-fs-10 text-muted uppercase">Tipo de operación</div>
-              <div className="font-semibold">{esExportacion ? 'Exportación (0200)' : 'Venta interna (0101)'}</div>
-            </div>
-          </div>
-
-          {esExportacion && ubicacionExport && (
-            <div className="border border-blue-200 bg-blue-50 rounded p-3 text-xs vt-sy-2">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="vt-fs-10 text-blue-700 uppercase font-semibold">Dirección donde se entrega el bien</div>
-                  <div className="font-semibold">Selección SUNAT: {ubicacionExport.seleccion}</div>
-                </div>
-                <span className="badge badge-info">Precargado</span>
-              </div>
-              <div className="grid grid-cols-2 vt-md-cols-4 gap-2">
-                <div><span className="text-muted">Departamento</span><div className="font-semibold">{ubicacionExport.departamento || '—'}</div></div>
-                <div><span className="text-muted">Provincia</span><div className="font-semibold">{ubicacionExport.provincia || '—'}</div></div>
-                <div><span className="text-muted">Distrito</span><div className="font-semibold">{ubicacionExport.distrito || '—'}</div></div>
-                <div><span className="text-muted">Ubigeo</span><div className="font-mono font-semibold">{ubicacionExport.ubigeo || '—'}</div></div>
-              </div>
-              <div><span className="text-muted">Dirección: </span><strong>{ubicacionExport.direccion || '—'}</strong></div>
-              <div className="vt-fs-10 text-blue-700">Estos datos provienen de la configuración de la empresa y se enviarán en el XML; no requieren ingreso manual.</div>
-            </div>
-          )}
-
-          {lineasFactura.length > 0 && (
-            <div className="border border-gray-200 rounded p-3 vt-sy-2">
-              <label className="vt-fs-10 text-muted uppercase">Cantidades a facturar</label>
-              <div className="vt-fs-10 text-muted -mt-1">
-                Edita la cantidad por línea para facturar parcialmente. Viene precargado con lo pendiente (pedido − ya facturado) y no puede superarlo. Deja 0 para no incluir una línea.
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-gray-100 text-muted">
-                    <tr>
-                      <th className="text-left p-2">Descripción</th>
-                      <th className="text-center p-2">Und</th>
-                      <th className="text-right p-2">Pedido</th>
-                      <th className="text-right p-2">Facturado</th>
-                      <th className="text-right p-2">Pendiente</th>
-                      <th className="text-right p-2">A facturar</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {lineasFactura.map((l) => {
-                      const excede = Number(cantidades[l.id_detalle] ?? 0) - Number(l.pendiente) > 1e-6;
-                      return (
-                        <tr key={l.id_detalle} className="border-t border-gray-100">
-                          <td className="p-2">{l.descripcion}</td>
-                          <td className="p-2 text-center">{l.unidad || '—'}</td>
-                          <td className="p-2 text-right">{fmtCant(l.cantidadPedido)}</td>
-                          <td className="p-2 text-right">{fmtCant(l.facturado)}</td>
-                          <td className="p-2 text-right font-semibold">{fmtCant(l.pendiente)}</td>
-                          <td className="p-2 text-right">
-                            <input
-                              type="number" min="0" max={l.pendiente} step="any"
-                              className={`form-input w-24 text-right text-xs vt-py-05 ${excede ? 'border-danger' : ''}`}
-                              value={cantidades[l.id_detalle] ?? ''}
-                              onChange={(e) => setCantidades((prev) => ({ ...prev, [l.id_detalle]: e.target.value }))}
-                              disabled={procesando || previewLoading}
-                            />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              {cantidadesExceden && (
-                <div className="vt-fs-11 text-red-600">Alguna cantidad supera lo pendiente. Corrígela antes de continuar.</div>
-              )}
-              {!lineasPayload.length && (
-                <div className="vt-fs-11 text-red-600">Indica al menos una cantidad mayor a 0 para emitir.</div>
-              )}
-              {esParcial && !cantidadesExceden && lineasPayload.length > 0 && (
-                <div className="vt-fs-11 text-amber-600">Factura parcial: quedará saldo pendiente en la OV para facturar después.</div>
-              )}
-            </div>
-          )}
-
-          <div className="border border-gray-200 rounded p-3 vt-sy-3">
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="vt-fs-10 text-muted uppercase">Orden de compra</label>
-                <span className="vt-fs-10 text-muted">{ordenCompra.length}/{OC_MAX}</span>
-              </div>
-              <input
-                type="text"
-                className="form-input w-full text-sm"
-                maxLength={OC_MAX}
-                value={ordenCompra}
-                onChange={(e) => setOrdenCompra(e.target.value.replace(/\s+/g, ''))}
-                placeholder="Ej: 15152 (solo el número, sin OC ni espacios)"
-                disabled={procesando || previewLoading}
-              />
-              <div className="vt-fs-10 text-muted vt-mt-05">
-                Coloque solo el número, sin "OC" adelante y sin espacios. Ejemplo correcto: <strong>15152</strong>. Ejemplos incorrectos: <span className="vt-strike">OC 15152</span>, <span className="vt-strike">O/C-15152</span>, <span className="vt-strike">151 52</span>. Viaja como campo propio del comprobante (cac:OrderReference) y se rotula aparte en el PDF, igual que en SUNAT. Si atiende dos órdenes, coloque ambas directamente en Observaciones.
-              </div>
-            </div>
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="vt-fs-10 text-muted uppercase">Observaciones (aparecen en SUNAT)</label>
-                <span className="vt-fs-10 text-muted">{observaciones.length}/{OBS_MAX}</span>
-              </div>
-              <textarea
-                className="form-input w-full text-sm"
-                rows={3}
-                maxLength={OBS_MAX}
-                value={observaciones}
-                onChange={(e) => setObservaciones(e.target.value)}
-                placeholder={"Notas libres del comprobante.\nUsa Enter para separar por líneas (p. ej. ACOMPAÑANTES).\nSi atiendes dos órdenes de compra, colócalas aquí directamente."}
-                disabled={procesando || previewLoading}
-              />
-              <div className="vt-fs-10 text-muted vt-mt-05">
-                Texto libre que viaja en el comprobante (cbc:Note) y verás en SUNAT. No repitas aquí una única orden de compra (ya viaja como campo propio); pero si atiendes dos órdenes, colócalas ambas aquí. Ejemplo: <strong>OC: 15152 y 15153</strong>.
-              </div>
-            </div>
-          </div>
-
-          <div className="border border-gray-200 rounded p-3 vt-sy-2">
-            <label className="vt-fs-10 text-muted uppercase">Guías de remisión relacionadas</label>
-            <div className="vt-fs-10 text-muted -mt-1">
-              Agrega las guías que amparan el traslado (se declaran en la factura). Como las emites directo en SUNAT, ingrésalas a mano.
-            </div>
-            {guiasSistema.length > 0 && (
-              <div className="bg-blue-50 border border-blue-200 rounded p-2 vt-sy-1">
-                <div className="vt-fs-11 text-blue-700 font-semibold">Guías emitidas desde el sistema (marca las que amparan esta factura):</div>
-                {guiasSistema.map((g) => {
-                  const k = claveGuia(g);
-                  return (
-                    <label key={k} className="flex items-center gap-2 vt-fs-11 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={!!guiasSistemaSel[k]}
-                        onChange={(e) => setGuiasSistemaSel((prev) => ({ ...prev, [k]: e.target.checked }))}
-                        disabled={procesando || previewLoading}
-                      />
-                      <span className="font-mono font-semibold">{g.serie}-{g.numero}</span>
-                      {g.yaFacturada && (
-                        <span className="text-amber-600">ya declarada en {g.numeroFacturaPrevia || 'otra factura'}</span>
-                      )}
-                    </label>
-                  );
-                })}
-                <div className="vt-fs-10 vt-text-info">
-                  Por defecto se marcan solo las guías que aún no están en otra factura (útil para entregas parciales).
-                </div>
-              </div>
-            )}
-            <div className="flex flex-wrap items-end gap-2">
-              <div className="flex-1 vt-minw-180">
-                <label className="block vt-fs-10 text-muted vt-mb-05">Tipo de documento</label>
-                <select
-                  className="form-select w-full text-sm"
-                  value={nuevaGuia.tipo_documento}
-                  onChange={(e) => setNuevaGuia((g) => ({ ...g, tipo_documento: e.target.value }))}
-                  disabled={procesando || previewLoading}
-                >
-                  {TIPOS_GUIA.map(([cod, txt]) => <option key={cod} value={cod}>{cod} — {txt}</option>)}
-                </select>
-              </div>
-              <div className="w-24">
-                <label className="block vt-fs-10 text-muted vt-mb-05">Serie</label>
-                <input
-                  type="text" className="form-input w-full text-sm font-mono" maxLength={4}
-                  value={nuevaGuia.serie}
-                  onChange={(e) => setNuevaGuia((g) => ({ ...g, serie: e.target.value.toUpperCase() }))}
-                  placeholder="T001" disabled={procesando || previewLoading}
-                />
-              </div>
-              <div className="w-32">
-                <label className="block vt-fs-10 text-muted vt-mb-05">Número</label>
-                <input
-                  type="text" className="form-input w-full text-sm font-mono" maxLength={8}
-                  value={nuevaGuia.numero}
-                  onChange={(e) => setNuevaGuia((g) => ({ ...g, numero: e.target.value.replace(/\D/g, '') }))}
-                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); agregarGuia(); } }}
-                  placeholder="123" disabled={procesando || previewLoading}
-                />
-              </div>
-              <button type="button" className="btn btn-sm btn-outline" onClick={agregarGuia} disabled={procesando || previewLoading}>
-                Agregar
-              </button>
-            </div>
-            {guiaError && <div className="vt-fs-11 text-red-600">{guiaError}</div>}
-            {guiasRef.length > 0 ? (
-              <ul className="vt-sy-1">
-                {guiasRef.map((g, i) => (
-                  <li key={`${g.tipo_documento}-${g.serie}-${g.numero}`} className="flex items-center gap-2 text-xs bg-gray-50 rounded px-2 py-1">
-                    <span className="text-muted">{g.tipo_documento === '31' ? 'Transportista' : 'Remitente'}</span>
-                    <span className="font-mono font-semibold">{g.serie}-{g.numero}</span>
-                    <button type="button" className="ml-auto text-red-600" onClick={() => quitarGuia(i)} disabled={procesando}>
-                      Eliminar
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="vt-fs-11 text-muted italic">Sin guías relacionadas.</div>
-            )}
-          </div>
-
-          {previewError && <Alert type="error" message={previewError} onClose={() => setPreviewError(null)} />}
-          {preview?.avisos?.length > 0 && <Alert type="warning" message={preview.avisos.join(' ')} />}
-
-          <ListaHallazgos errores={preview?.errores} observaciones={preview?.observaciones} />
-
-          <div className="flex justify-end gap-2 pt-2 border-t border-gray-200">
-            <button className="btn btn-sm btn-outline" onClick={() => setModalEmitir(false)} disabled={procesando}>Cancelar</button>
-            <button className="btn btn-sm btn-primary" onClick={continuar}
-              disabled={procesando || previewLoading || !lineasPayload.length || cantidadesExceden || preview?.bloqueaEmision}>
-              {previewLoading ? 'Calculando…' : 'Continuar'}
-            </button>
-          </div>
-        </div>
-        )}
-
-        {emitStep === 2 && (
-        <div className="vt-sy-3 text-sm">
-          {previewLoading && <p className="text-muted text-xs">Calculando preliminar…</p>}
-          {previewError && <Alert type="error" message={previewError} />}
-          {preview && (
-            <>
-              <div className="text-center border-b border-gray-200 pb-2">
-                <div className="font-bold uppercase">{preview.empresa?.razon_social}</div>
-                <div className="vt-fs-10 text-muted">{preview.empresa?.direccion}</div>
-                <div className="mt-1 font-semibold">FACTURA ELECTRÓNICA</div>
-                <div className="font-mono text-xs">RUC: {preview.empresa?.ruc}</div>
-                <div className="font-mono vt-fs-11 text-muted">Serie FE01 · el número se asigna al emitir</div>
-              </div>
-
-              <div className="text-xs vt-sy-05">
-                <div><span className="text-muted">Fecha de Emisión: </span><strong>{fechaFmt(fechaEmision)}</strong></div>
-                <div><span className="text-muted">Señor(es): </span><strong>{preview.cliente?.razon_social || orden?.cliente || '-'}</strong></div>
-                <div><span className="text-muted">{esExportacion ? 'Tipo de documento' : (String(preview.cliente?.tipo_documento || 'RUC').toUpperCase() === 'RUC' ? 'RUC' : 'Documento')}: </span>
-                  <strong className="font-mono">{esExportacion ? 'SIN DOCUMENTO (-)' : (preview.cliente?.ruc || orden?.ruc_cliente || '-')}</strong></div>
-                {!esExportacion && preview.cliente?.direccion && (
-                  <div><span className="text-muted">Dirección: </span>{preview.cliente.direccion}</div>
-                )}
-                <div><span className="text-muted">Tipo de Moneda: </span><strong>{orden?.moneda === 'USD' ? 'DÓLARES' : 'SOLES'}</strong></div>
-                <div><span className="text-muted">Forma de Pago: </span>
-                  <strong>{esCredito ? `CRÉDITO${orden?.dias_credito ? ` A ${orden.dias_credito} DÍAS` : ''}` : 'CONTADO'}</strong></div>
-                {esCredito && vencimientoISO && (
-                  <div><span className="text-muted">Fecha de Vencimiento: </span><strong>{fechaFmt(vencimientoISO)}</strong></div>
-                )}
-                {ordenCompra.trim() && (
-                  <div><span className="text-muted">Orden de Compra: </span><strong>{ordenCompra.trim()}</strong></div>
-                )}
-                {obsPreliminar && (
-                  <div className="vt-pre-line"><span className="text-muted">Observación: </span>{obsPreliminar}</div>
-                )}
-                <div><span className="text-muted">Tipo de operación: </span>
-                  <strong>{esExportacion ? 'EXPORTACIÓN' : (preview.igv === 0 ? 'OP. NO GRAVADA' : 'OP. GRAVADA')}</strong></div>
-              </div>
-
-              {esExportacion && ubicacionExport && (
-                <div className="border border-blue-200 bg-blue-50 rounded p-3 text-xs vt-sy-1">
-                  <div className="font-semibold text-blue-700">Ubicación declarada a SUNAT — {ubicacionExport.seleccion}</div>
-                  <div><span className="text-muted">Dirección: </span><strong>{ubicacionExport.direccion || '—'}</strong></div>
-                  <div className="grid grid-cols-2 vt-md-cols-4 gap-2 vt-pt-1">
-                    <div><span className="text-muted">Departamento</span><div>{ubicacionExport.departamento || '—'}</div></div>
-                    <div><span className="text-muted">Provincia</span><div>{ubicacionExport.provincia || '—'}</div></div>
-                    <div><span className="text-muted">Distrito</span><div>{ubicacionExport.distrito || '—'}</div></div>
-                    <div><span className="text-muted">Ubigeo / País</span><div className="font-mono">{ubicacionExport.ubigeo || '—'} / {ubicacionExport.pais || 'PE'}</div></div>
-                  </div>
-                  <div className="vt-fs-10 text-blue-700 vt-pt-1">Esto se enviará como la dirección del establecimiento del emisor (SellerSupplierParty) en el XML. El cliente receptor figurará sin dirección según norma SUNAT.</div>
-                </div>
-              )}
-
-              {guiasPreliminar.length > 0 && (
-                <div className="text-xs">
-                  <span className="text-muted">Guía(s) de remisión: </span>
-                  <span className="font-mono">{guiasPreliminar.map((g) => `${g.serie}-${g.numero}`).join(', ')}</span>
-                </div>
-              )}
-
-              <div className="border border-gray-200 rounded overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-gray-100 text-muted">
-                    <tr>
-                      <th className="text-left p-2">Código</th>
-                      <th className="text-left p-2">Descripción</th>
-                      <th className="text-center p-2">Und</th>
-                      <th className="text-right p-2">Cant.</th>
-                      <th className="text-right p-2 whitespace-nowrap">P. Unit. (sin IGV)</th>
-                      <th className="text-right p-2">Valor venta</th>
-                      <th className="text-right p-2">IGV</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {!preview?.lineas?.length ? (
-                      <tr><td colSpan={7} className="p-3 text-center text-muted">La orden no tiene líneas de detalle.</td></tr>
-                    ) : preview.lineas.map((l) => (
-                      <tr key={l.numero} className="border-t border-gray-100">
-                        <td className="p-2 font-mono">{l.codigo || '-'}</td>
-                        <td className="p-2">{l.descripcion}</td>
-                        <td className="p-2 text-center">{l.unidad || '—'}</td>
-                        <td className="p-2 text-right">{fmtCant(l.cantidad)}</td>
-                        <td className="p-2 text-right">{fmt(l.valorUnitario)}</td>
-                        <td className="p-2 text-right">{fmt(l.valorVenta)}</td>
-                        <td className="p-2 text-right">{fmt(l.igv)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="border border-gray-200 rounded vt-divide-y text-xs">
-                {[
-                  ['Sub Total Ventas', preview.subtotal],
-                  ['Anticipos', 0],
-                  ['Descuentos', 0],
-                  ['Valor Venta', preview.subtotal],
-                  ['ISC', 0],
-                  [esExportacion ? 'IGV exportación (0%)' : 'IGV', preview.igv],
-                  ['Otros Cargos', 0],
-                  ['Otros Tributos', 0],
-                  ['Monto de redondeo', 0]
-                ].map(([label, val]) => (
-                  <div key={label} className="flex justify-between px-3 py-1">
-                    <span className="text-muted">{label}</span>
-                    <span className="font-mono">{fmt(val)}</span>
-                  </div>
-                ))}
-                <div className="flex justify-between px-3 vt-py-15 bg-gray-50 font-semibold">
-                  <span>Importe Total</span>
-                  <span className="font-mono">{fmt(preview.total)}</span>
-                </div>
-              </div>
-
-              {preview.montoEnLetras && (
-                <p className="vt-fs-11 text-muted"><span className="uppercase font-semibold">Son:</span> {preview.montoEnLetras}</p>
-              )}
-
-              {esCredito && vencimientoISO && (
-                <div className="border border-gray-200 rounded p-2 text-xs vt-sy-1">
-                  <div className="font-semibold">Información del crédito</div>
-                  <div className="flex justify-between"><span className="text-muted">Monto neto pendiente de pago</span>
-                    <span className="font-mono">{fmt(preview.total)}</span></div>
-                  <div className="flex justify-between"><span className="text-muted">Total de Cuotas</span><span>1</span></div>
-                  <div className="grid grid-cols-3 gap-1 vt-fs-11 font-semibold text-muted border-t border-gray-100 vt-pt-1 mt-1">
-                    <span>Nº Cuota</span><span>Fec. Venc.</span><span className="text-right">Monto</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1 vt-fs-11">
-                    <span>1</span><span>{fechaFmt(vencimientoISO)}</span><span className="text-right font-mono">{fmt(preview.total)}</span>
-                  </div>
-                </div>
-              )}
-
-              {preview?.avisos?.length > 0 && (
-                <div className="vt-fs-11 bg-amber-50 border border-amber-200 text-amber-700 rounded px-2 py-1">
-                  {preview.avisos.map((a, i) => <div key={i}>• {a}</div>)}
-                </div>
-              )}
-
-              <p className="vt-fs-11 text-muted italic">Los importes los calcula el servidor con la MISMA lógica (afectación por línea, redondeo half-up) que se usa al firmar el UBL, así que coinciden con lo que se declara. SUNAT aún podría observar por reglas de formato.</p>
-            </>
-          )}
-
-          <ListaHallazgos errores={preview?.errores} observaciones={preview?.observaciones} />
-
-          <div className="flex justify-between gap-2 pt-2 border-t border-gray-200">
-            <button className="btn btn-sm btn-outline" onClick={() => setEmitStep(1)} disabled={procesando}>Retroceder</button>
-            <div className="flex gap-2">
-              <button className="btn btn-sm btn-outline" onClick={() => setModalEmitir(false)} disabled={procesando}>Cancelar</button>
-              <button className="btn btn-sm btn-primary" onClick={handleEmitir}
-                disabled={procesando || previewLoading || !lineasPayload.length || cantidadesExceden || preview?.bloqueaEmision}>
-                {procesando ? 'Emitiendo…' : 'Emitir'}
-              </button>
-            </div>
-          </div>
-        </div>
-        )}
-      </Modal>
-
-      <Modal
+  <Modal
         isOpen={!!modalNota}
         onClose={() => !procesando && setModalNota(null)}
         title={notaStep === 1 ? 'Emitir Nota de Crédito / Débito' : `Preliminar de ${notaTipo === '08' ? 'Nota de Débito' : 'Nota de Crédito'}`}
-        size={esDisminucion ? 'xl' : 'lg'}
+        size="xl"
       >
         {notaStep === 1 && (
           <div className="vt-sy-3 text-sm">
@@ -887,24 +584,46 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
               </div>
               <div>
                 <label className="block text-xs text-muted mb-1">Tipo de nota</label>
-                <select className="form-select w-full" value={notaTipo} disabled={procesando}
-                  onChange={(e) => { setNotaTipo(e.target.value); setNotaMotivo(MOTIVOS[e.target.value][0][0]); }}>
+                <select
+                  className="form-select w-full"
+                  value={notaTipo}
+                  disabled={procesando}
+                  onChange={(e) => {
+                    const t = e.target.value;
+                    setNotaTipo(t);
+                    setNotaMotivo(MOTIVOS[t][0][0]);
+                  }}
+                >
                   <option value="07">Nota de Crédito (07)</option>
                   <option value="08">Nota de Débito (08)</option>
                 </select>
               </div>
               <div>
                 <label className="block text-xs text-muted mb-1">Documento que modifica</label>
-                <input type="text" className="form-input w-full bg-gray-50 font-mono" value={modalNota?.factura?.numero_factura || ''} readOnly disabled />
+                <input
+                  type="text"
+                  className="form-input w-full bg-gray-50 font-mono"
+                  value={modalNota?.factura?.numero_factura || ''}
+                  readOnly
+                  disabled
+                />
                 <div className="vt-fs-10 text-muted vt-mt-05">Seleccionado automáticamente (factura afectada).</div>
               </div>
               <div>
                 <label className="block text-xs text-muted mb-1">Motivo</label>
-                <select className="form-select w-full" value={notaMotivo} disabled={procesando} onChange={(e) => setNotaMotivo(e.target.value)}>
-                  {MOTIVOS[notaTipo].map(([cod, txt]) => <option key={cod} value={cod}>{cod} — {txt}</option>)}
+                <select
+                  className="form-select w-full"
+                  value={notaMotivo}
+                  disabled={procesando}
+                  onChange={(e) => setNotaMotivo(e.target.value)}
+                >
+                  {(MOTIVOS[notaTipo] || []).map(([cod, txt]) => (
+                    <option key={cod} value={cod}>{cod} — {txt}</option>
+                  ))}
                 </select>
               </div>
             </div>
+
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="text-xs text-muted">Motivo o Sustento</label>
@@ -916,28 +635,35 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
                 maxLength={SUSTENTO_MAX}
                 value={notaSustento}
                 onChange={(e) => setNotaSustento(e.target.value)}
-                placeholder="Ej: Anulación por acuerdo con el cliente…"
+                placeholder="Ej: Devolución / ajuste parcial de ítems…"
                 disabled={procesando}
               />
               <div className="vt-fs-10 text-muted vt-mt-05">Texto libre que viaja a SUNAT (cbc:Description) y aparece en el comprobante.</div>
             </div>
 
-            {esDisminucion && (
+            {permiteSeleccionItems && (
               <div className="vt-sy-3 border-t border-gray-200 pt-3">
                 <div>
-                  <div className="text-xs font-semibold">Alcance de la disminución</div>
+                  <div className="text-xs font-semibold">Alcance de la nota</div>
                   <div className="flex gap-4 mt-1">
                     {[['item', 'Por ítem'], ['global', 'Global']].map(([value, label]) => (
                       <label key={value} className="flex items-center vt-gap-15 cursor-pointer">
-                        <input type="radio" name="nota-modo" value={value} checked={notaModo === value}
-                          onChange={() => { setNotaModo(value); setNotaEditando(null); }} disabled={procesando} />
+                        <input
+                          type="radio"
+                          name="nota-modo"
+                          value={value}
+                          checked={notaModo === value}
+                          onChange={() => { setNotaModo(value); setNotaEditando(null); }}
+                          disabled={procesando}
+                        />
                         <span>{label}</span>
                       </label>
                     ))}
                   </div>
                   {notaCatalogo?.saldoDisponible != null && (
                     <div className="vt-fs-10 text-muted mt-1">
-                      Saldo máximo disponible para disminuir: <strong>{notaFmt(notaCatalogo.saldoDisponible)}</strong> (valor de venta sin IGV).
+                      {controlSaldo09 ? 'Saldo máximo disponible para disminuir: ' : 'Base imponible de la factura: '}
+                      <strong>{notaFmt(notaCatalogo.saldoDisponible)}</strong> (valor de venta sin IGV).
                     </div>
                   )}
                 </div>
@@ -946,25 +672,53 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
 
                 {notaModo === 'item' && !notaCatalogoLoading && (
                   <div className="border border-gray-200 rounded overflow-x-auto">
-                    <div className="px-3 py-2 text-xs font-semibold bg-gray-50">Seleccione el ítem de la Factura Electrónica</div>
+                    <div className="px-3 py-2 text-xs font-semibold bg-gray-50">Seleccione los ítems de la Factura Electrónica</div>
                     <table className="w-full text-xs">
                       <thead className="bg-gray-50 vt-border-y border-gray-200">
                         <tr>
-                          <th className="p-2 text-center">Selección de ítems</th>
-                          <th className="p-2 text-left">Unidad de medida</th>
-                          <th className="p-2 text-right">Cantidad</th>
+                          <th className="p-2 text-center">Sel.</th>
+                          <th className="p-2 text-center">Editar</th>
+                          <th className="p-2 text-left">Unidad</th>
+                          <th className="p-2 text-right">Cant. Fact.</th>
                           <th className="p-2 text-left">Código</th>
                           <th className="p-2 text-left">Descripción</th>
-                          <th className="p-2 text-right">Valor original</th>
-                          <th className="p-2 text-right">Disminución unit.</th>
+                          <th className="p-2 text-right">Valor orig.</th>
+                          <th className="p-2 text-right">Cant. Nota</th>
+                          <th className="p-2 text-right">Valor unit. nota</th>
                         </tr>
                       </thead>
                       <tbody>
                         {Object.values(notaItems).map((it) => (
-                          <tr key={it.id_detalle_ref} className="border-b border-gray-100">
+                          <tr key={it.id_detalle_ref} className={`border-b border-gray-100 ${it.seleccionado ? 'bg-blue-50/40' : ''}`}>
                             <td className="p-2 text-center">
-                              <button type="button" className="btn btn-xs btn-outline" title="Editar disminución"
-                                onClick={() => setNotaEditando(it.id_detalle_ref)} disabled={procesando || it.valor_disponible <= 0}>
+                              <input
+                                type="checkbox"
+                                checked={!!it.seleccionado}
+                                disabled={procesando || (controlSaldo09 && it.valor_disponible <= 0)}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setNotaItems((prev) => ({
+                                    ...prev,
+                                    [it.id_detalle_ref]: {
+                                      ...prev[it.id_detalle_ref],
+                                      seleccionado: checked,
+                                      disminucion_valor: checked && !prev[it.id_detalle_ref].disminucion_valor
+                                        ? String(it.valor_unitario_original ?? '')
+                                        : prev[it.id_detalle_ref].disminucion_valor
+                                    }
+                                  }));
+                                  if (checked && esDisminucion) setNotaEditando(it.id_detalle_ref);
+                                }}
+                              />
+                            </td>
+                            <td className="p-2 text-center">
+                              <button
+                                type="button"
+                                className="btn btn-xs btn-outline"
+                                title="Editar cantidad o valor"
+                                onClick={() => setNotaEditando(it.id_detalle_ref)}
+                                disabled={procesando || (controlSaldo09 && it.valor_disponible <= 0)}
+                              >
                                 <Pencil size={12} />
                               </button>
                             </td>
@@ -973,6 +727,7 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
                             <td className="p-2 font-mono">{it.codigo}</td>
                             <td className="p-2">{it.descripcion}</td>
                             <td className="p-2 text-right font-mono">{notaFmt(it.valor_unitario_original)}</td>
+                            <td className="p-2 text-right font-mono">{it.seleccionado ? fmtCant(it.cantidad) : '—'}</td>
                             <td className="p-2 text-right font-mono font-semibold">
                               {it.seleccionado ? notaFmt(it.disminucion_valor) : '—'}
                             </td>
@@ -988,43 +743,77 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
                   const base = Number(it.cantidad || 0) * Number(it.disminucion_valor || 0);
                   const tasa = it.codigo_afectacion_igv === '10' ? 0.18 : 0;
                   const igv = base * tasa;
-                  const valido = Number(it.cantidad) > 0 && Number(it.cantidad) <= Number(it.cantidad_original)
-                    && Number(it.disminucion_valor) > 0
-                    && Number(it.disminucion_valor) <= Number(it.valor_unitario_original)
-                    && base <= Number(it.valor_disponible) + 0.000001;
+                  const valido = itemNotaValido(it);
                   const update = (field, value) => setNotaItems((prev) => ({
                     ...prev, [notaEditando]: { ...prev[notaEditando], [field]: value }
                   }));
                   return (
                     <div className="border border-blue-200 bg-blue-50 rounded p-3 vt-sy-3">
                       <div className="flex items-center justify-between">
-                        <strong className="text-xs">Captura NC - Disminución en el valor por ítem</strong>
+                        <strong className="text-xs">
+                          {esNotaDebito ? 'Captura ND - Ajuste por ítem' : 'Captura NC - Ajuste por ítem'}
+                        </strong>
                         <button type="button" className="btn btn-xs btn-outline" onClick={() => setNotaEditando(null)}><X size={12} /></button>
                       </div>
                       <div className="grid grid-cols-1 vt-md-cols-3 gap-2">
-                        <div><label className="block vt-fs-10 text-muted mb-1">Cantidad afectada</label>
-                          <input type="number" min="0.000001" max={it.cantidad_original} step="0.000001" className="form-input w-full"
-                            value={it.cantidad} onChange={(e) => update('cantidad', e.target.value)} /></div>
-                        <div><label className="block vt-fs-10 text-muted mb-1">Unidad de medida</label>
-                          <input className="form-input w-full bg-gray-50" value={it.codigo_unidad_sunat || ''} readOnly /></div>
-                        <div><label className="block vt-fs-10 text-muted mb-1">Descripción</label>
-                          <input className="form-input w-full bg-gray-50" value={it.descripcion || ''} readOnly /></div>
+                        <div>
+                          <label className="block vt-fs-10 text-muted mb-1">Cantidad afectada</label>
+                          <input
+                            type="number"
+                            min="0.000001"
+                            max={it.cantidad_original}
+                            step="0.000001"
+                            className="form-input w-full"
+                            value={it.cantidad}
+                            onChange={(e) => update('cantidad', e.target.value)}
+                          />
+                        </div>
+                        <div>
+                          <label className="block vt-fs-10 text-muted mb-1">Unidad de medida</label>
+                          <input className="form-input w-full bg-gray-50" value={it.codigo_unidad_sunat || ''} readOnly />
+                        </div>
+                        <div>
+                          <label className="block vt-fs-10 text-muted mb-1">Descripción</label>
+                          <input className="form-input w-full bg-gray-50" value={it.descripcion || ''} readOnly />
+                        </div>
                       </div>
                       <div className="grid grid-cols-1 vt-md-cols-4 gap-2 items-end">
-                        <div><label className="block vt-fs-10 text-muted mb-1">Disminución en el valor (unitaria, sin IGV)</label>
-                          <input type="number" min="0.01" max={it.valor_unitario_original} step="0.01" className="form-input w-full"
-                            value={it.disminucion_valor} onChange={(e) => update('disminucion_valor', e.target.value)} placeholder="0.00" /></div>
+                        <div>
+                          <label className="block vt-fs-10 text-muted mb-1">
+                            {esNotaDebito ? 'Valor unitario a cargar (sin IGV)' : 'Valor unitario (sin IGV)'}
+                          </label>
+                          <input
+                            type="number"
+                            min="0.01"
+                            max={esNotaDebito ? undefined : it.valor_unitario_original}
+                            step="0.01"
+                            className="form-input w-full"
+                            value={it.disminucion_valor}
+                            onChange={(e) => update('disminucion_valor', e.target.value)}
+                            placeholder="0.00"
+                          />
+                        </div>
                         <div><div className="vt-fs-10 text-muted">ISC</div><strong>{notaFmt(0)}</strong></div>
                         <div><div className="vt-fs-10 text-muted">IGV ({tasa * 100}%)</div><strong>{notaFmtCaptura(igv)}</strong></div>
                         <div><div className="vt-fs-10 text-muted">Importe de venta</div><strong>{notaFmtCaptura(base + igv)}</strong></div>
                       </div>
-                      {!valido && it.disminucion_valor !== '' && <div className="vt-fs-10 text-red-600">Verifique cantidad e importe: la base no puede superar {notaFmt(it.valor_disponible)}.</div>}
+                      {!valido && it.disminucion_valor !== '' && (
+                        <div className="vt-fs-10 text-red-600">
+                          {controlSaldo09
+                            ? `Verifique cantidad e importe: la base no puede superar ${notaFmt(it.valor_disponible)}.`
+                            : 'Verifique que la cantidad e importe sean válidos.'}
+                        </div>
+                      )}
                       <div className="flex justify-end gap-2">
-                        {it.seleccionado && <button type="button" className="btn btn-xs btn-outline" onClick={() => {
-                          update('seleccionado', false); setNotaEditando(null);
-                        }}>Quitar</button>}
+                        {it.seleccionado && (
+                          <button type="button" className="btn btn-xs btn-outline" onClick={() => {
+                            update('seleccionado', false);
+                            setNotaEditando(null);
+                          }}>Quitar</button>
+                        )}
                         <button type="button" className="btn btn-xs btn-primary" disabled={!valido} onClick={() => {
-                          update('seleccionado', true); setNotaEditando(null);
+                          update('seleccionado', true);
+                          setNotaEditando(null);
                         }}><Check size={12} className="mr-1" /> Aplicar</button>
                       </div>
                     </div>
@@ -1033,19 +822,34 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
 
                 {notaModo === 'global' && (
                   <div className="border border-gray-200 rounded p-3 vt-maxw-md">
-                    <label className="block text-xs text-muted mb-1">Disminución global (valor de venta sin IGV)</label>
-                    <input type="number" min="0.01" max={notaCatalogo?.saldoDisponible || undefined} step="0.01"
-                      className="form-input w-full" value={notaMontoGlobal}
-                      onChange={(e) => setNotaMontoGlobal(e.target.value)} placeholder="0.00" />
+                    <label className="block text-xs text-muted mb-1">
+                      {esNotaDebito ? 'Cargo global (valor de venta sin IGV)' : 'Ajuste global (valor de venta sin IGV)'}
+                    </label>
+                    <input
+                      type="number"
+                      min="0.01"
+                      max={esNotaDebito ? undefined : (notaCatalogo?.saldoDisponible || undefined)}
+                      step="0.01"
+                      className="form-input w-full"
+                      value={notaMontoGlobal}
+                      onChange={(e) => setNotaMontoGlobal(e.target.value)}
+                      placeholder="0.00"
+                    />
                     <div className="vt-fs-10 text-muted mt-1">El servidor distribuye el monto por afectación tributaria y calcula el IGV correspondiente.</div>
                   </div>
                 )}
               </div>
             )}
+
             <div className="flex justify-end gap-2 pt-2 border-t border-gray-200">
               <button className="btn btn-sm btn-outline" onClick={() => setModalNota(null)} disabled={procesando}>Cerrar</button>
-              <button className="btn btn-sm btn-primary" onClick={() => setNotaStep(2)}
-                disabled={procesando || !notaSustento.trim() || notaCatalogoLoading || !disminucionValida}>Continuar</button>
+              <button
+                className="btn btn-sm btn-primary"
+                onClick={() => setNotaStep(2)}
+                disabled={procesando || !notaSustento.trim() || notaCatalogoLoading || !disminucionValida}
+              >
+                Continuar
+              </button>
             </div>
           </div>
         )}
@@ -1167,8 +971,11 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
               <button className="btn btn-sm btn-outline" onClick={() => setNotaStep(1)} disabled={procesando}>Retroceder</button>
               <div className="flex gap-2">
                 <button className="btn btn-sm btn-outline" onClick={() => setModalNota(null)} disabled={procesando}>Cerrar</button>
-                <button className="btn btn-sm btn-primary" onClick={handleEmitirNota}
-                  disabled={procesando || notaPreviewLoading || !notaPreview || notaPreview?.bloqueaEmision}>
+                <button
+                  className="btn btn-sm btn-primary"
+                  onClick={handleEmitirNota}
+                  disabled={procesando || notaPreviewLoading || !notaPreview || notaPreview?.bloqueaEmision}
+                >
                   {procesando ? 'Emitiendo…' : 'Emitir'}
                 </button>
               </div>

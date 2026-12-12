@@ -687,6 +687,29 @@ function totalesVacios() {
     otrosCargos: 0, otrosTributos: 0, redondeo: 0, total: 0 };
 }
 
+
+async function detalleFacturaAfectada(db, ref) {
+  const [snapshot] = await db.query(
+    `SELECT COALESCE(id_detalle_ref, id) AS id_detalle, NULL AS id_producto, codigo,
+            descripcion AS nombre, codigo_unidad_sunat, cantidad,
+            valor_unitario AS precio_unitario, 0 AS descuento_porcentaje
+       FROM facturas_notas_detalle
+      WHERE id_factura = ?
+      ORDER BY id`,
+    [ref.id_factura]
+  );
+  if (snapshot.length) return snapshot;
+
+  const [detalleOv] = await db.query(
+    'SELECT d.*, p.codigo, p.nombre, p.codigo_unidad_sunat ' +
+    'FROM detalle_orden_venta d JOIN productos p ON p.id_producto = d.id_producto ' +
+    'WHERE d.id_orden_venta = ?',
+    [ref.id_orden_venta]
+  );
+  return detalleOv;
+}
+
+
 export async function previewNota(req, res, next) {
   try {
     const { id_factura_ref, motivo_codigo } = req.body;
@@ -707,33 +730,64 @@ export async function previewNota(req, res, next) {
 
     const motivos = motivosValidos(tipo);
     const motivoLabel = motivos[String(motivo_codigo)] || null;
+    const detalle = await detalleFacturaAfectada(pool, ref);
 
-    const [detalle] = await pool.query(
-      'SELECT d.*, p.codigo, p.nombre, p.codigo_unidad_sunat ' +
-      'FROM detalle_orden_venta d JOIN productos p ON p.id_producto = d.id_producto ' +
-      'WHERE d.id_orden_venta = ?', [ref.id_orden_venta]);
+    const esDisminucion09 = tipo === '07' && String(motivo_codigo) === '09';
+    const consumos = esDisminucion09
+      ? await consumosDisminucion(pool, id_factura_ref)
+      : { porItem: {}, total: 0 };
 
-    let detalleNota = detalle;
-    let catalogoItems = null;
-    let saldoDisponible = null;
-    const esDisminucion = tipo === '07' && String(motivo_codigo) === '09';
-    if (esDisminucion) {
-      const consumos = await consumosDisminucion(pool, id_factura_ref);
-      catalogoItems = prepararCatalogoDisminucion({ ov, detalle, consumos: consumos.porItem });
-      saldoDisponible = Math.max(0, Math.round((Number(ref.subtotal || 0) - consumos.total) * 100) / 100);
-      if (req.body.solo_catalogo) {
-        detalleNota = [];
-      } else {
-        detalleNota = prepararDetalleDisminucion({
-          ov, detalle, consumos: consumos.porItem,
-          modo: req.body.modo, items: req.body.items, montoGlobal: req.body.monto_global
-        });
-        const baseSolicitada = calcularComprobante({ ov, detalle: detalleNota }).subtotal;
-        if (baseSolicitada > saldoDisponible) {
-          throw new AppError(`La disminución supera el saldo global disponible (${saldoDisponible.toFixed(2)})`, 422);
-        }
-      }
-    }
+    const catalogoItems = prepararCatalogoDisminucion({ ov, detalle, consumos: consumos.porItem });
+    const saldoDisponible = esDisminucion09
+      ? Math.max(0, Math.round((Number(ref.subtotal || 0) - consumos.total) * 100) / 100)
+      : Math.max(0, Math.round(Number(ref.subtotal || 0) * 100) / 100);
+
+
+let detalleNota = detalle;
+if (req.body.solo_catalogo) {
+  detalleNota = [];
+} else if (Array.isArray(req.body.items) && req.body.items.length > 0) {
+  detalleNota = req.body.items
+    .map((itemSel) => {
+      const orig = detalle.find(
+        (d) =>
+          Number(d.id_detalle) === Number(itemSel.id_detalle_ref) ||
+          (itemSel.codigo && String(d.codigo) === String(itemSel.codigo))
+      );
+      if (!orig) return null;
+      return {
+        ...orig,
+        id_detalle_ref: orig.id_detalle,
+        modo_disminucion: 'item',
+        cantidad: Number(itemSel.cantidad ?? orig.cantidad),
+        precio_unitario: Number(itemSel.disminucion_valor ?? orig.precio_unitario),
+        descuento_porcentaje: 0
+      };
+    })
+    .filter(Boolean);
+
+  if (!detalleNota.length) {
+    throw new AppError('Ninguno de los productos seleccionados coincide con la factura afectada.', 422);
+  }
+} else if (req.body.modo === 'item') {
+  detalleNota = [];
+} else if (req.body.modo === 'global' && req.body.monto_global !== undefined) {
+  detalleNota = prepararDetalleDisminucion({
+    tipo,
+    motivoCodigo: String(motivo_codigo),
+    ov,
+    detalle,
+    consumos: consumos?.porItem || {},
+    modo: 'global',
+    items: [],
+    montoGlobal: req.body.monto_global
+  });
+}
+
+      
+
+
+
     const calc = detalleNota.length
       ? calcularComprobante({ ov, detalle: detalleNota })
       : { moneda: ov.moneda || 'PEN', esExport: Number(ov.es_exportacion) === 1,
@@ -754,7 +808,7 @@ export async function previewNota(req, res, next) {
     const sinUnidad = calc.lineas.filter((l) => !l.unidad).map((l) => l.codigo);
     if (sinUnidad.length) avisos.push(`Productos sin codigo_unidad_sunat: ${sinUnidad.join(', ')}.`);
 
-    const validacion = (esDisminucion && req.body.solo_catalogo)
+    const validacion = req.body.solo_catalogo
       ? { ok: true, errores: [], observaciones: [] }
       : validarComprobantePrevio({ tipo, ov, cliente, empresa, calc });
 
@@ -787,7 +841,7 @@ export async function previewNota(req, res, next) {
       lineas: calc.lineas.map(({ cfg, ...l }) => l),
       itemsFactura: catalogoItems,
       saldoDisponible,
-      totales: esDisminucion && req.body.solo_catalogo ? totalesVacios() : {
+      totales: req.body.solo_catalogo ? totalesVacios() : {
         subtotal: calc.subtotal, anticipos: 0, descuentos: 0, valorVenta: calc.subtotal,
         isc: 0, igv: calc.igv, otrosCargos: 0, otrosTributos: 0, redondeo: 0, total: calc.total
       },
@@ -853,26 +907,56 @@ const emisionDateTime = `${emision} ${hora}`;
       if (!cliente) throw new AppError('Cliente del comprobante afectado no existe', 404);
       const [[empresa]] = await conn.query('SELECT * FROM empresa_config WHERE id = 1');
 
-      let detalleOriginal;
-      [detalleOriginal] = await conn.query(
-        'SELECT d.*, p.codigo, p.nombre, p.codigo_unidad_sunat ' +
-        'FROM detalle_orden_venta d JOIN productos p ON p.id_producto = d.id_producto ' +
-        'WHERE d.id_orden_venta = ?', [ref.id_orden_venta]);
+ 
+const detalleOriginal = await detalleFacturaAfectada(conn, ref);
       let detalle = detalleOriginal;
-      if (tipo === '07' && String(motivo_codigo) === '09') {
-        const consumos = await consumosDisminucion(conn, id_factura_ref);
-        const saldoDisponible = Math.max(0, Math.round((Number(ref.subtotal || 0) - consumos.total) * 100) / 100);
-        detalle = prepararDetalleDisminucion({
-          ov, detalle: detalleOriginal, consumos: consumos.porItem,
-          modo: req.body.modo, items, montoGlobal: req.body.monto_global
-        });
-        const baseSolicitada = calcularComprobante({ ov, detalle }).subtotal;
-        if (baseSolicitada > saldoDisponible) {
-          throw new AppError(`La disminución supera el saldo global disponible (${saldoDisponible.toFixed(2)})`, 422);
+
+      const esDisminucion09 = tipo === '07' && String(motivo_codigo) === '09';
+      const consumos = esDisminucion09
+        ? await consumosDisminucion(conn, id_factura_ref)
+        : { porItem: {}, total: 0 };
+      const saldoDisponible = esDisminucion09
+        ? Math.max(0, Math.round((Number(ref.subtotal || 0) - consumos.total) * 100) / 100)
+        : Math.max(0, Math.round(Number(ref.subtotal || 0) * 100) / 100);
+
+
+if (Array.isArray(items) && items.length > 0) {
+        detalle = items.map((itemSel) => {
+          const orig = detalleOriginal.find(
+            (d) =>
+              Number(d.id_detalle) === Number(itemSel.id_detalle_ref) ||
+              (itemSel.codigo && String(d.codigo) === String(itemSel.codigo))
+          );
+          if (!orig) return null;
+          return {
+            ...orig,
+            id_detalle_ref: orig.id_detalle,
+            modo_disminucion: req.body.modo === 'pos' ? 'pos' : 'item',
+            cantidad: Number(itemSel.cantidad ?? orig.cantidad),
+            precio_unitario: Number(itemSel.disminucion_valor ?? orig.precio_unitario),
+            descuento_porcentaje: 0
+          };
+        }).filter(Boolean);
+
+        if (!detalle.length) {
+          throw new AppError('Ninguno de los productos seleccionados coincide con la factura afectada.', 422);
         }
-      } else if (items) {
-        throw new AppError('La selección parcial de líneas solo está habilitada para Disminución en el valor (09)', 422);
+        if (esDisminucion09) {
+          const baseSolicitada = calcularComprobante({ ov, detalle }).subtotal;
+          if (baseSolicitada > saldoDisponible) {
+            throw new AppError(`La disminución supera el saldo global disponible (${saldoDisponible.toFixed(2)})`, 422);
+          }
+        }
+      } else if (req.body.modo === 'global' && req.body.monto_global !== undefined) {
+        detalle = prepararDetalleDisminucion({
+          tipo, motivoCodigo: String(motivo_codigo), ov, detalle: detalleOriginal, consumos: consumos.porItem,
+          modo: 'global', items: [], montoGlobal: req.body.monto_global
+        });
+      } else if (req.body.modo === 'item' || req.body.modo === 'pos') {
+        throw new AppError('Debe seleccionar al menos un producto para emitir la nota.', 422);
       }
+
+
 
       if (emision !== lima.emision) {
         const ultima = await ultimaFechaEmitidaSerie(conn, serie, tipo);

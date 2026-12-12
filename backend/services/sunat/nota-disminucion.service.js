@@ -31,14 +31,16 @@ export function prepararCatalogoDisminucion({ ov, detalle, consumos = {} }) {
   });
 }
 
-export function prepararDetalleDisminucion({ ov, detalle, consumos = {}, modo, items, montoGlobal }) {
+export function prepararDetalleDisminucion({ tipo = '07', motivoCodigo = '09', ov, detalle, consumos = {}, modo, items, montoGlobal }) {
   const catalogo = prepararCatalogoDisminucion({ ov, detalle, consumos });
   const porId = new Map(catalogo.map((it) => [it.id_detalle_ref, it]));
-  const modoNormalizado = String(modo || '').toLowerCase();
+  const modoNormalizado = String(modo || 'item').toLowerCase();
+  const esNC = String(tipo) === '07';
+  const controlaSaldo = esNC && String(motivoCodigo) === '09';
 
   if (modoNormalizado === 'item') {
     if (!Array.isArray(items) || items.length === 0) {
-      throw errorValidacion('Seleccione al menos un ítem para la disminución en el valor');
+      throw errorValidacion('Seleccione al menos un ítem para la nota');
     }
     const vistos = new Set();
     return items.map((raw) => {
@@ -49,19 +51,19 @@ export function prepararDetalleDisminucion({ ov, detalle, consumos = {}, modo, i
       vistos.add(id);
 
       const cantidad = Number(raw.cantidad);
-      const disminucion = Number(raw.disminucion_valor);
+      const valorUnitario = Number(raw.disminucion_valor ?? raw.valor_unitario);
       if (!Number.isFinite(cantidad) || cantidad <= 0 || cantidad > original.cantidad) {
         throw errorValidacion(`La cantidad de ${original.codigo} debe ser mayor a 0 y no superar ${original.cantidad}`);
       }
-      if (!Number.isFinite(disminucion) || disminucion <= 0) {
-        throw errorValidacion(`La disminución unitaria de ${original.codigo} debe ser mayor a 0`);
+      if (!Number.isFinite(valorUnitario) || valorUnitario <= 0) {
+        throw errorValidacion(`El valor unitario de ${original.codigo} debe ser mayor a 0`);
       }
-      if (disminucion > original.valor_unitario_original) {
-        throw errorValidacion(`La disminución unitaria de ${original.codigo} no puede superar su valor original`);
+      if (esNC && valorUnitario > original.valor_unitario_original) {
+        throw errorValidacion(`El valor unitario de ${original.codigo} no puede superar su valor original (${original.valor_unitario_original})`);
       }
-      const base = round2(cantidad * disminucion);
-      if (base > original.valor_disponible) {
-        throw errorValidacion(`La disminución de ${original.codigo} supera el saldo disponible (${original.valor_disponible.toFixed(2)})`);
+      const base = round2(cantidad * valorUnitario);
+      if (controlaSaldo && base > original.valor_disponible) {
+        throw errorValidacion(`El ajuste de ${original.codigo} supera el saldo disponible (${original.valor_disponible.toFixed(2)})`);
       }
       if (!original.codigo_unidad_sunat) {
         throw errorValidacion(`El ítem ${original.codigo} no tiene unidad de medida SUNAT`);
@@ -72,7 +74,7 @@ export function prepararDetalleDisminucion({ ov, detalle, consumos = {}, modo, i
         nombre: original.descripcion,
         descripcion: original.descripcion,
         cantidad: n6(cantidad),
-        precio_unitario: n6(disminucion),
+        precio_unitario: n6(valorUnitario),
         codigo_unidad_sunat: original.codigo_unidad_sunat,
         codigo_afectacion_igv: original.codigo_afectacion_igv,
         descuento_porcentaje: 0,
@@ -83,21 +85,24 @@ export function prepararDetalleDisminucion({ ov, detalle, consumos = {}, modo, i
 
   if (modoNormalizado === 'global') {
     const monto = round2(Number(montoGlobal));
-    const disponible = round2(catalogo.reduce((s, it) => s + it.valor_disponible, 0));
+    const disponible = round2(catalogo.reduce((s, it) => s + (controlaSaldo ? it.valor_disponible : it.valor_original), 0));
     if (!Number.isFinite(monto) || monto <= 0) {
-      throw errorValidacion('La disminución global debe ser mayor a 0');
+      throw errorValidacion('El monto global debe ser mayor a 0');
     }
-    if (monto > disponible) {
-      throw errorValidacion(`La disminución global no puede superar el saldo disponible (${disponible.toFixed(2)})`);
+    if (esNC && monto > disponible) {
+      throw errorValidacion(`El monto global no puede superar el disponible (${disponible.toFixed(2)})`);
     }
 
     const grupos = new Map();
-    for (const it of catalogo.filter((x) => x.valor_disponible > 0)) {
+    for (const it of catalogo) {
+      const baseItem = controlaSaldo ? it.valor_disponible : it.valor_original;
+      if (baseItem <= 0) continue;
       const key = it.codigo_afectacion_igv;
-      grupos.set(key, (grupos.get(key) || 0) + it.valor_disponible);
+      grupos.set(key, (grupos.get(key) || 0) + baseItem);
     }
     const totalDisponible = [...grupos.values()].reduce((s, v) => s + v, 0);
     let asignado = 0;
+    const etiquetaGlobal = esNC ? 'DESCUENTO / DISMINUCIÓN GLOBAL' : 'AJUSTE / CARGO GLOBAL';
     return [...grupos.entries()].map(([afectacion, baseDisponible], index, arr) => {
       const importe = index === arr.length - 1
         ? round2(monto - asignado)
@@ -105,9 +110,9 @@ export function prepararDetalleDisminucion({ ov, detalle, consumos = {}, modo, i
       asignado = round2(asignado + importe);
       return {
         id_detalle_ref: null,
-        codigo: 'NC-GLOBAL',
-        nombre: 'DISMINUCIÓN GLOBAL EN EL VALOR',
-        descripcion: 'DISMINUCIÓN GLOBAL EN EL VALOR',
+        codigo: esNC ? 'NC-GLOBAL' : 'ND-GLOBAL',
+        nombre: etiquetaGlobal,
+        descripcion: etiquetaGlobal,
         cantidad: 1,
         precio_unitario: importe,
         codigo_unidad_sunat: 'ZZ',
@@ -118,5 +123,5 @@ export function prepararDetalleDisminucion({ ov, detalle, consumos = {}, modo, i
     }).filter((it) => it.precio_unitario > 0);
   }
 
-  throw errorValidacion('Seleccione si la disminución es por ítem o global');
+  throw errorValidacion('Seleccione si el ajuste es por ítem o global');
 }

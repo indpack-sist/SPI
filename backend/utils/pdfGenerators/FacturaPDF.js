@@ -329,9 +329,13 @@ export async function generarFacturaPDF(orden) {
       doc.text(`${simboloMoneda} ${total}`, 475, footerRightY + 4, { align: 'right', width: 80 });
       footerRightY += 25;
 
-      if (orden.tipo_cambio && parseFloat(orden.tipo_cambio) > 1) {
+        if (orden.tipo_cambio && parseFloat(orden.tipo_cambio) > 1) {
+        const tcFmt = Number(orden.tipo_cambio || 0).toLocaleString('en-US', {
+          minimumFractionDigits: 3,
+          maximumFractionDigits: 3
+        });
         doc.fontSize(8).font('Helvetica').fillColor('#666666');
-        doc.text(`T.C. Ref: ${parseFloat(orden.tipo_cambio).toFixed(3)}`, 475, footerRightY, { align: 'right', width: 80 });
+        doc.text(`T.C. Ref: ${tcFmt}`, 475, footerRightY, { align: 'right', width: 80 });
         footerRightY += 15;
         doc.fillColor('#000000');
       }

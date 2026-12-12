@@ -86,8 +86,7 @@ export async function generarComprobanteSunatPDF({ comprobante: c, emisor, clien
       const anuladoPorNota = c.estado === 'Anulada' && c.sunat_estado !== 'BAJA';
       const rechazado = c.sunat_estado === 'RECHAZADO';
       const esExportacion = String(c.afectacion || '') === '40';
-      const monto2 = esExportacion ? n2Miles : n2;
-
+      const monto2 = n2Miles;
       const logo = logoBuffer();
       if (logo) { try { doc.image(logo, 36, 36, { fit: [150, 46] }); } catch {} }
       doc.fontSize(12).fillColor('#000').font('Helvetica-Bold').text(emisor.razon_social || 'INDPACK S.A.C.', 36, 86, { width: 330 });
@@ -245,7 +244,8 @@ export async function generarComprobanteSunatPDF({ comprobante: c, emisor, clien
       y += 18;
 
       doc.font('Helvetica').fontSize(8);
-      for (const it of detalle) {
+    
+for (const it of detalle) {
         const desc = it.descripcion || it.nombre || it.codigo || '-';
         const cant = Number(it.cantidad || 0);
         const valorUnit = Number(it.precio_unitario || 0);
@@ -256,21 +256,28 @@ export async function generarComprobanteSunatPDF({ comprobante: c, emisor, clien
         if (y + hFila > 690) { doc.addPage(); y = 40; }
         doc.fillColor('#000');
         if (esExportacion) {
-          doc.text(cant.toFixed(2), 37, y + 3, { width: 48, align: 'center' });
+          doc.text(n2Miles(cant), 37, y + 3, { width: 48, align: 'center' });
           doc.text(undTxt, 88, y + 3, { width: 62, align: 'center' });
           doc.text(String(it.codigo || '-'), 154, y + 3, { width: 66, align: 'center' });
           doc.text(desc, 224, y + 3, { width: 190, lineGap: 1 });
           doc.text(nUnitMiles(valorUnit), 418, y + 3, { width: 76, align: 'right' });
-          doc.text('0.00', 500, y + 3, { width: 56, align: 'right' });
+          doc.text(n2Miles(0), 500, y + 3, { width: 56, align: 'right' });
         } else {
-          doc.text(cant.toFixed(2), 37, y + 3, { width: 48, align: 'center' });
+          doc.text(n2Miles(cant), 37, y + 3, { width: 48, align: 'center' });
           doc.text(undTxt, 88, y + 3, { width: 70, align: 'center' });
           doc.text(String(it.codigo || '-'), 162, y + 3, { width: 65, align: 'center' });
           doc.text(desc, 231, y + 3, { width: 225, lineGap: 1 });
-          doc.text(`${simbolo} ${nUnit(valorUnit)}`, 460, y + 3, { width: 96, align: 'right' });
+          doc.text(`${simbolo} ${nUnitMiles(valorUnit)}`, 460, y + 3, { width: 96, align: 'right' });
         }
         y += hFila;
       }
+
+
+
+
+
+
+
       doc.moveTo(33, y).lineTo(562, y).stroke('#CCCCCC');
       y += 8;
 

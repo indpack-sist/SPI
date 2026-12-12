@@ -5,7 +5,6 @@ import Alert from '../../UI/Alert';
 import BadgeEstadoSunat from './BadgeEstadoSunat';
 import { sunatAPI } from '../../../config/api';
 import '../../../pages/Ventas/Ventas.css';
-
 const MOTIVOS = {
   '07': [
     ['01', 'Anulación de la operación'], ['02', 'Anulación por error en el RUC'],
@@ -18,6 +17,7 @@ const MOTIVOS = {
 
 export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, soloLectura = false }) {
   const [alerta, setAlerta] = useState(null);
+  const [seleccionados, setSeleccionados] = useState({}); // <-- PONER AQUÍ ADENTRO
   const [procesando, setProcesando] = useState(false);
   const [modalEmitir, setModalEmitir] = useState(false);
   const [modalNota, setModalNota] = useState(null);
@@ -124,11 +124,20 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
     && Number(orden?.facturado_sunat) !== 1
     && !facturaEnVuelo;
 
-  const lineasPayload = lineasFactura
-    .map((l) => ({ id_detalle: l.id_detalle, cantidad: Number(cantidades[l.id_detalle] ?? 0) }))
-    .filter((l) => l.cantidad > 0);
-  const cantidadesExceden = lineasFactura.some((l) => Number(cantidades[l.id_detalle] ?? 0) - Number(l.pendiente) > 1e-6);
-  const esParcial = lineasFactura.some((l) => Number(cantidades[l.id_detalle] ?? 0) + 1e-6 < Number(l.pendiente));
+ 
+
+    const lineasPayload = lineasFactura
+  .filter((l) => seleccionados[l.id_detalle])
+  .map((l) => ({ id_detalle: l.id_detalle, cantidad: Number(cantidades[l.id_detalle] ?? 0) }))
+  .filter((l) => l.cantidad > 0);
+
+const cantidadesExceden = lineasFactura.some(
+  (l) => seleccionados[l.id_detalle] && Number(cantidades[l.id_detalle] ?? 0) - Number(l.pendiente) > 1e-6
+);
+
+const esParcial = lineasFactura.some(
+  (l) => !seleccionados[l.id_detalle] || Number(cantidades[l.id_detalle] ?? 0) + 1e-6 < Number(l.pendiente)
+);
 
   const errorMsg = (e) => {
     const d = e?.response?.data;
@@ -301,7 +310,8 @@ const itemsDisminucion = Object.values(notaItems)
         setPreview(r.data);
         const lf = Array.isArray(r.data?.lineas) ? r.data.lineas : [];
         setLineasFactura(lf);
-        setCantidades(Object.fromEntries(lf.map((l) => [l.id_detalle, String(l.pendiente ?? l.cantidad ?? 0)])));
+setCantidades(Object.fromEntries(lf.map((l) => [l.id_detalle, String(l.pendiente ?? l.cantidad ?? 0)])));
+setSeleccionados(Object.fromEntries(lf.map((l) => [l.id_detalle, Number(l.pendiente ?? l.cantidad ?? 0) > 0])));
         setObservaciones(r.data?.observacion || '');
         setOrdenCompra(r.data?.ordenCompra || '');
         setGuiasRef([]);
@@ -669,8 +679,7 @@ const itemsSeleccionados = Object.values(notaItems || {})
                 </div>
 
                 {notaCatalogoLoading && <p className="text-xs text-muted">Cargando ítems de la factura…</p>}
-
-                {notaModo === 'item' && !notaCatalogoLoading && (
+ {notaModo === 'item' && !notaCatalogoLoading && (
                   <div className="border border-gray-200 rounded overflow-x-auto">
                     <div className="px-3 py-2 text-xs font-semibold bg-gray-50">Seleccione los ítems de la Factura Electrónica</div>
                     <table className="w-full text-xs">
@@ -737,7 +746,7 @@ const itemsSeleccionados = Object.values(notaItems || {})
                     </table>
                   </div>
                 )}
-
+               
                 {notaModo === 'item' && notaEditando && notaItems[notaEditando] && (() => {
                   const it = notaItems[notaEditando];
                   const base = Number(it.cantidad || 0) * Number(it.disminucion_valor || 0);
@@ -983,7 +992,230 @@ const itemsSeleccionados = Object.values(notaItems || {})
           </div>
         )}
       </Modal>
+   <Modal
+        isOpen={modalEmitir}
+        onClose={() => !procesando && setModalEmitir(false)}
+        title={emitStep === 1 ? 'Emitir Factura Electrónica (SEE)' : 'Preliminar de Factura Electrónica'}
+        size="xl"
+      >
+        {emitStep === 1 && (
+          <div className="vt-sy-3 text-sm">
+            {previewError && <Alert type="error" message={previewError} />}
+            {previewLoading && <p className="text-xs text-muted">Cargando datos de la orden…</p>}
 
+            <div className="grid grid-cols-1 vt-md-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-muted mb-1">Fecha de emisión</label>
+                <input
+                  type="date"
+                  className="form-input w-full"
+                  value={fechaEmision}
+                  min={minISO}
+                  max={hoyISO}
+                  onChange={(e) => setFechaEmision(e.target.value)}
+                  disabled={procesando}
+                />
+                {vencimientoISO && (
+                  <div className="vt-fs-10 text-muted vt-mt-05">Vencimiento estimado: {fechaFmt(vencimientoISO)}</div>
+                )}
+              </div>
+              <div>
+                <label className="block text-xs text-muted mb-1">O/C Cliente</label>
+                <input
+                  type="text"
+                  className="form-input w-full"
+                  maxLength={OC_MAX}
+                  value={ordenCompra}
+                  onChange={(e) => setOrdenCompra(e.target.value)}
+                  disabled={procesando}
+                />
+              </div>
+            </div>
+
+            {lineasFactura.length > 0 && (
+              <div className="border border-gray-200 rounded overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-gray-50">
+                    <tr>
+                      <th className="p-2 text-left">Código</th>
+                      <th className="p-2 text-left">Descripción</th>
+                      <th className="p-2 text-right">Pendiente</th>
+                      <th className="p-2 text-right">A facturar</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {lineasFactura.map((l) => (
+                      <tr key={l.id_detalle} className="border-t border-gray-100">
+                        <td className="p-2 font-mono">{l.codigo_producto || '-'}</td>
+                        <td className="p-2">{l.producto || l.descripcion || '-'}</td>
+                        <td className="p-2 text-right font-mono">{fmtCant(l.pendiente)}</td>
+                        <td className="p-2 text-right">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            max={l.pendiente}
+                            className="form-input w-28 text-right"
+                            value={cantidades[l.id_detalle] ?? ''}
+                            onChange={(e) => setCantidades((prev) => ({ ...prev, [l.id_detalle]: e.target.value }))}
+                            disabled={procesando}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {cantidadesExceden && (
+              <div className="text-xs text-red-600">Alguna cantidad ingresada supera lo pendiente de facturar.</div>
+            )}
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs text-muted">Observaciones</label>
+                <span className="vt-fs-10 text-muted">{observaciones.length}/{OBS_MAX}</span>
+              </div>
+              <textarea
+                className="form-input w-full"
+                rows={2}
+                maxLength={OBS_MAX}
+                value={observaciones}
+                onChange={(e) => setObservaciones(e.target.value)}
+                disabled={procesando}
+              />
+            </div>
+
+            {guiasSistema.length > 0 && (
+              <div className="border border-gray-200 rounded p-2 text-xs vt-sy-1">
+                <div className="font-semibold">Guías del sistema</div>
+                {guiasSistema.map((g) => {
+                  const key = claveGuia(g);
+                  return (
+                    <label key={key} className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={!!guiasSistemaSel[key]}
+                        disabled={procesando || !!g.yaFacturada}
+                        onChange={(e) => setGuiasSistemaSel((prev) => ({ ...prev, [key]: e.target.checked }))}
+                      />
+                      <span className="font-mono">{key}</span>
+                      {g.yaFacturada && <span className="text-muted">(ya facturada)</span>}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="border border-gray-200 rounded p-2 text-xs vt-sy-2">
+              <div className="font-semibold">Guías de remisión adicionales</div>
+              <div className="flex flex-wrap gap-2 items-center">
+                <select
+                  className="form-select"
+                  value={nuevaGuia.tipo_documento}
+                  onChange={(e) => setNuevaGuia((prev) => ({ ...prev, tipo_documento: e.target.value }))}
+                  disabled={procesando}
+                >
+                  {TIPOS_GUIA.map(([cod, lbl]) => <option key={cod} value={cod}>{cod} — {lbl}</option>)}
+                </select>
+                <input
+                  type="text"
+                  placeholder="Serie (T001)"
+                  maxLength={4}
+                  className="form-input w-28 uppercase"
+                  value={nuevaGuia.serie}
+                  onChange={(e) => setNuevaGuia((prev) => ({ ...prev, serie: e.target.value }))}
+                  disabled={procesando}
+                />
+                <input
+                  type="text"
+                  placeholder="Número"
+                  maxLength={8}
+                  className="form-input w-32"
+                  value={nuevaGuia.numero}
+                  onChange={(e) => setNuevaGuia((prev) => ({ ...prev, numero: e.target.value }))}
+                  disabled={procesando}
+                />
+                <button type="button" className="btn btn-xs btn-outline" onClick={agregarGuia} disabled={procesando}>
+                  Agregar
+                </button>
+              </div>
+              {guiaError && <div className="text-red-600">{guiaError}</div>}
+              {guiasRef.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {guiasRef.map((g, i) => (
+                    <span key={`${g.tipo_documento}-${g.serie}-${g.numero}`} className="badge badge-info flex items-center gap-1">
+                      {g.serie}-{g.numero}
+                      <button type="button" onClick={() => quitarGuia(i)} aria-label="Quitar guía">×</button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-gray-200">
+              <button type="button" className="btn btn-sm btn-outline" onClick={() => setModalEmitir(false)} disabled={procesando}>
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={continuar}
+                disabled={procesando || previewLoading || cantidadesExceden || lineasPayload.length === 0}
+              >
+                {previewLoading ? 'Cargando…' : 'Continuar'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {emitStep === 2 && (
+          <div className="vt-sy-3 text-sm">
+            {previewLoading && <p className="text-xs text-muted">Calculando preliminar…</p>}
+            {previewError && <Alert type="error" message={previewError} />}
+            {preview && (
+              <div className="border border-gray-200 rounded p-3 text-xs vt-sy-1">
+                <div><strong>Cliente:</strong> {preview.cliente?.razon_social || orden?.cliente}</div>
+                <div><strong>RUC / Doc:</strong> {preview.cliente?.ruc || orden?.ruc_cliente || '-'}</div>
+                <div><strong>Fecha de emisión:</strong> {fechaFmt(fechaEmision)}</div>
+                {obsPreliminar && <div><strong>Observaciones:</strong> {obsPreliminar}</div>}
+                {guiasPreliminar.length > 0 && (
+                  <div><strong>Guías:</strong> {guiasPreliminar.map((g) => `${g.serie}-${g.numero}`).join(', ')}</div>
+                )}
+                {ubicacionExport && <div><strong>Ubicación exportación:</strong> {ubicacionExport}</div>}
+                {preview.totales && (
+                  <div className="pt-2 border-t border-gray-100 flex justify-between font-semibold">
+                    <span>Total</span>
+                    <span className="font-mono">{fmt(preview.totales.total)}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <ListaHallazgos errores={preview?.errores} observaciones={preview?.observaciones} />
+
+            <div className="flex justify-between gap-2 pt-2 border-t border-gray-200">
+              <button type="button" className="btn btn-sm btn-outline" onClick={() => setEmitStep(1)} disabled={procesando}>
+                Retroceder
+              </button>
+              <div className="flex gap-2">
+                <button type="button" className="btn btn-sm btn-outline" onClick={() => setModalEmitir(false)} disabled={procesando}>
+                  Cerrar
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={handleEmitir}
+                  disabled={procesando || previewLoading || !preview || preview?.bloqueaEmision || cantidadesExceden}
+                >
+                  {procesando ? 'Emitiendo…' : 'Emitir factura'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
       <Modal isOpen={!!modalBaja} onClose={() => !procesando && setModalBaja(null)} title="Comunicación de baja (RA)" size="sm">
         <div className="vt-sy-3 text-sm">
           <p>

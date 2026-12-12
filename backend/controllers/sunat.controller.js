@@ -270,10 +270,15 @@ export async function emitirComprobante(req, res, next) {
     if (!TIPOS_PERMITIDOS.includes(tipo)) {
       throw new AppError(`Tipo de comprobante ${tipo} fuera de alcance (solo 01/07/08; boletas no se emiten)`, 400);
     }
-    if (tipo !== '01') {
-      throw new AppError('Las notas 07/08 se emiten desde el endpoint de notas (Fase 7)', 400);
-    }
-
+  if (tipo === '07' && ['01', '02'].includes(String(motivo_codigo))) {
+  const diffTotal = Math.abs(Number(calcPrevioNota.total || 0) - Number(ref.total || 0));
+  if (diffTotal > 0.05) {
+    throw new AppError(
+      `El motivo ${motivo_codigo} (Anulación) debe emitirse por el total exacto de la factura (${Number(ref.total).toFixed(2)}). Para ajustes o devoluciones parciales use otro motivo (04, 05, 06, 07 o 09).`,
+      422
+    );
+  }
+}
     const lima = fechaLima();
 const { hora } = lima;
 
@@ -1018,7 +1023,15 @@ if (Array.isArray(items) && items.length > 0) {
              valor_venta, igv, importe_total) VALUES ?`, [values]);
       }
 
-      return { idNota: ins.insertId, numero, nombre, xmlFirmado, totales, idOrdenVenta: ref.id_orden_venta };
+      return {
+  idNota: ins.insertId,
+  numero,
+  nombre,
+  xmlFirmado,
+  totales,
+  idOrdenVenta: ref.id_orden_venta,
+  totalRef: Number(ref.total || 0)
+};
     });
 
     if (prep.__bloqueo) {
@@ -1028,8 +1041,7 @@ if (Array.isArray(items) && items.length > 0) {
         errores: prep.__bloqueo.errores, observaciones: prep.__bloqueo.observaciones
       });
     }
-
-    const { idNota, numero, nombre, xmlFirmado, totales, idOrdenVenta } = prep;
+ const { idNota, numero, nombre, xmlFirmado, totales, idOrdenVenta, totalRef } = prep;
     const cbcId = /<cbc:ID>([^<]+)<\/cbc:ID>/.exec(xmlFirmado)?.[1] || null;
     const debug = { fileNameSoap: `${nombre}.zip`, zipEntry: `${nombre}.xml`, cbcId, rucLen: String(sunatConfig.ruc).length };
     console.log('[SUNAT] emitirNota ->', JSON.stringify(debug));
@@ -1073,12 +1085,15 @@ if (Array.isArray(items) && items.length > 0) {
         [estadoFinal, cdr.responseCode, descripcion.slice(0, 4000),
          xmlUrl ? JSON.stringify({ url: xmlUrl }) : null,
          cdrUrl ? JSON.stringify({ url: cdrUrl }) : null, idNota]);
-
-      if (aceptado && tipo === '07' && String(motivo_codigo) === '01') {
-        await conn.query(
-          `UPDATE facturas_venta SET estado = 'Anulada' WHERE id_factura = ?`, [id_factura_ref]);
-        await liberarOrdenFacturada(conn, idOrdenVenta);
-      }
+if (aceptado && tipo === '07' && ['01', '02'].includes(String(motivo_codigo))) {
+  const esTotalFactura = Math.abs(Number(totales.total || 0) - totalRef) <= 0.05;
+  if (esTotalFactura) {
+    await conn.query(
+      `UPDATE facturas_venta SET estado = 'Anulada' WHERE id_factura = ?`, [id_factura_ref]);
+    await liberarOrdenFacturada(conn, idOrdenVenta);
+  }
+}
+      
     });
 
     await registrarSunatLog({ origen: 'NOTA', referenciaId: idNota, evento: 'sendBill',

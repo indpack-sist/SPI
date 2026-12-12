@@ -114,9 +114,10 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
   const diasDesdeEmision = (f) => (f.fecha_emision_iso
     ? Math.round((new Date(`${hoyISO}T00:00:00`) - new Date(`${f.fecha_emision_iso}T00:00:00`)) / 86400000)
     : null);
-  const notaQueAnula = (f) => comprobantes.find((x) => x.id_factura_ref === f.id_factura
-    && x.codigo_tipo_sunat === '07' && x.motivo_nota_codigo === '01'
-    && x.sunat_estado === 'ACEPTADO');
+ const notaQueAnula = (f) => comprobantes.find((x) => x.id_factura_ref === f.id_factura
+  && x.codigo_tipo_sunat === '07' && ['01', '02'].includes(String(x.motivo_nota_codigo))
+  && x.sunat_estado === 'ACEPTADO'
+  && Math.abs(Number(x.total || 0) - Number(f.total || 0)) <= 0.05);
   const facturaEnVuelo = comprobantes.find((f) => f.codigo_tipo_sunat === '01'
     && f.estado !== 'Anulada'
     && f.sunat_estado === 'ENVIADO');
@@ -270,6 +271,18 @@ const itemsDisminucion = Object.values(notaItems)
 
 
 
+    const esMotivoAnulacionTotal = notaTipo === '07' && ['01', '02'].includes(String(notaMotivo));
+
+const listaItemsNota = Object.values(notaItems || {});
+const cubreTotalFactura = notaModo === 'item'
+  && listaItemsNota.length > 0
+  && listaItemsNota.every((it) => (
+    it.seleccionado
+    && Math.abs(Number(it.cantidad) - Number(it.cantidad_original)) <= 1e-6
+    && Math.abs(Number(it.disminucion_valor) - Number(it.valor_unitario_original)) <= 0.01
+  ));
+const errorMotivoParcial = esMotivoAnulacionTotal && !cubreTotalFactura;
+
   const handleEmitirNota = async () => {
     const r = await tras(() => sunatAPI.emitirNota({
       id_factura_ref: modalNota.factura.id_factura, tipo: notaTipo,
@@ -402,54 +415,32 @@ const itemsSeleccionados = Object.values(notaItems || {})
 
   const firmaSeleccion = JSON.stringify(itemsSeleccionados);
 
-  useEffect(() => {
-    if (!modalNota?.factura || notaStep !== 2) return undefined;
-    let cancel = false;
-    setNotaPreviewLoading(true);
-    setNotaPreviewError(null);
+ useEffect(() => {
+  if (!modalNota?.factura || notaStep !== 2) return undefined;
+  let cancel = false;
+  setNotaPreviewLoading(true);
+  setNotaPreviewError(null);
 
-    const payloadItems = (typeof notaAlcance !== 'undefined' && notaAlcance === 'global')
-      ? { modo: 'global', monto_global: Number((typeof notaMontoGlobal !== 'undefined' ? notaMontoGlobal : 0) || 0) }
-      : { modo: 'item', items: itemsSeleccionados };
+  const payloadItems = notaModo === 'global'
+    ? { modo: 'global', monto_global: Number(notaMontoGlobal || 0) }
+    : { modo: 'item', items: itemsSeleccionados };
 
-    sunatAPI.previewNota({
-      id_factura_ref: modalNota.factura.id_factura,
-      tipo: notaTipo,
-      motivo_codigo: notaMotivo,
-      ...payloadItems
-    })
-      .then((r) => { if (!cancel) setNotaPreview(r.data); })
-      .catch((e) => { if (!cancel) setNotaPreviewError(errorMsg(e)); })
-      .finally(() => { if (!cancel) setNotaPreviewLoading(false); });
+  sunatAPI.previewNota({
+    id_factura_ref: modalNota.factura.id_factura,
+    tipo: notaTipo,
+    motivo_codigo: notaMotivo,
+    ...payloadItems
+  })
+    .then((r) => { if (!cancel) setNotaPreview(r.data); })
+    .catch((e) => { if (!cancel) setNotaPreviewError(errorMsg(e)); })
+    .finally(() => { if (!cancel) setNotaPreviewLoading(false); });
 
-    return () => { cancel = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modalNota, notaStep, notaTipo, notaMotivo, firmaSeleccion]);
+  return () => { cancel = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [modalNota, notaStep, notaTipo, notaMotivo, notaModo, notaMontoGlobal, firmaSeleccion]);
 
 
-  useEffect(() => {
-    if (!modalNota?.factura || notaStep !== 2) return undefined;
-    let cancel = false;
-    setNotaPreviewLoading(true);
-    setNotaPreviewError(null);
-
-    const payloadItems = (typeof notaAlcance !== 'undefined' && notaAlcance === 'global')
-      ? { modo: 'global', monto_global: Number((typeof notaMontoGlobal !== 'undefined' ? notaMontoGlobal : 0) || 0) }
-      : { modo: 'item', items: itemsSeleccionados };
-
-    sunatAPI.previewNota({
-      id_factura_ref: modalNota.factura.id_factura,
-      tipo: notaTipo,
-      motivo_codigo: notaMotivo,
-      ...payloadItems
-    })
-      .then((r) => { if (!cancel) setNotaPreview(r.data); })
-      .catch((e) => { if (!cancel) setNotaPreviewError(errorMsg(e)); })
-      .finally(() => { if (!cancel) setNotaPreviewLoading(false); });
-
-    return () => { cancel = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modalNota, notaStep, notaTipo, notaMotivo, firmaSeleccion]);
+ 
 
 
 
@@ -532,16 +523,31 @@ const itemsSeleccionados = Object.values(notaItems || {})
                       <Send size={13} className="mr-1" /> Reenviar
                     </button>
                   )}
-                  {!soloLectura && esFactura && aceptado && (
-                    <>
-                      <button className="btn btn-xs btn-outline" onClick={() => abrirNota(f)} disabled={procesando} title="Emitir Nota de Crédito/Débito">
-                        <FileMinus size={13} className="mr-1" /> NC/ND
-                      </button>
-                      <button className="btn btn-xs btn-danger" onClick={() => { setBajaMotivo(''); setModalBaja({ factura: f, diasRestantes: diasEmitida === null ? null : 7 - diasEmitida }); }} disabled={procesando || bajaVencida || bajaEnProceso} title={bajaEnProceso ? 'Baja en proceso: esperando la respuesta de SUNAT' : bajaVencida ? 'Plazo de baja vencido (más de 7 días): anule con Nota de Crédito motivo 01' : 'Anular ante SUNAT sin Nota de Crédito (hasta 7 días desde la emisión)'}>
-                        <Ban size={13} className="mr-1" /> Baja
-                      </button>
-                    </>
-                  )}
+              {!soloLectura && esFactura && aceptado && (
+  <button className="btn btn-xs btn-outline" onClick={() => abrirNota(f)} disabled={procesando} title="Emitir Nota de Crédito/Débito">
+    <FileMinus size={13} className="mr-1" /> NC/ND
+  </button>
+)}
+{!soloLectura && (esFactura || esNC || esND) && aceptado && (
+  <button
+    className="btn btn-xs btn-danger"
+    onClick={() => { setBajaMotivo(''); setModalBaja({ factura: f, diasRestantes: diasEmitida === null ? null : 7 - diasEmitida }); }}
+    disabled={procesando || bajaVencida || bajaEnProceso}
+    title={bajaEnProceso ? 'Baja en proceso: esperando respuesta de SUNAT' : bajaVencida ? 'Plazo de baja vencido (más de 7 días)' : 'Anular ante SUNAT mediante Comunicación de Baja (hasta 7 días desde emisión)'}
+  >
+    <Ban size={13} className="mr-1" /> Baja
+  </button>
+)}
+{!soloLectura && (esFactura || esNC || esND) && aceptado && (
+  <button
+    className="btn btn-xs btn-danger"
+    onClick={() => { setBajaMotivo(''); setModalBaja({ factura: f, diasRestantes: diasEmitida === null ? null : 7 - diasEmitida }); }}
+    disabled={procesando || bajaVencida || bajaEnProceso}
+    title={bajaEnProceso ? 'Baja en proceso: esperando respuesta de SUNAT' : bajaVencida ? 'Plazo de baja vencido (más de 7 días)' : 'Anular ante SUNAT mediante Comunicación de Baja (hasta 7 días desde emisión)'}
+  >
+    <Ban size={13} className="mr-1" /> Baja
+  </button>
+)}
                 </div>
                 {esRechazo && (f.sunat_response_desc || f.sunat_response_code) && (
                   <div className="w-full text-xs bg-red-50 border border-red-200 vt-text-danger rounded px-2 py-1">
@@ -625,7 +631,21 @@ const itemsSeleccionados = Object.values(notaItems || {})
                   className="form-select w-full"
                   value={notaMotivo}
                   disabled={procesando}
-                  onChange={(e) => setNotaMotivo(e.target.value)}
+              onChange={(e) => {
+  const cod = e.target.value;
+  setNotaMotivo(cod);
+  if (notaTipo === '07' && ['01', '02', '06'].includes(cod)) {
+    setNotaModo('item');
+    setNotaItems((prev) => Object.fromEntries(
+      Object.entries(prev).map(([k, it]) => [k, {
+        ...it,
+        seleccionado: true,
+        cantidad: it.cantidad_original,
+        disminucion_valor: String(it.valor_unitario_original || '')
+      }])
+    ));
+  }
+}}
                 >
                   {(MOTIVOS[notaTipo] || []).map(([cod, txt]) => (
                     <option key={cod} value={cod}>{cod} — {txt}</option>
@@ -849,7 +869,22 @@ const itemsSeleccionados = Object.values(notaItems || {})
                 )}
               </div>
             )}
+{errorMotivoParcial && (
+  <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-2 py-1">
+    El motivo <strong>{notaMotivo}</strong> anula toda la factura y exige seleccionar el 100% de los ítems. Para emitir una nota por un solo producto o monto parcial, cambie el motivo a <strong>07 (Devolución por ítem)</strong>, <strong>05 (Descuento por ítem)</strong> o <strong>09 (Disminución en el valor)</strong>.
+  </div>
+)}
 
+<div className="flex justify-end gap-2 pt-2 border-t border-gray-200">
+  <button className="btn btn-sm btn-outline" onClick={() => setModalNota(null)} disabled={procesando}>Cerrar</button>
+  <button
+    className="btn btn-sm btn-primary"
+    onClick={() => setNotaStep(2)}
+    disabled={procesando || !notaSustento.trim() || notaCatalogoLoading || !disminucionValida || errorMotivoParcial}
+  >
+    Continuar
+  </button>
+</div>
             <div className="flex justify-end gap-2 pt-2 border-t border-gray-200">
               <button className="btn btn-sm btn-outline" onClick={() => setModalNota(null)} disabled={procesando}>Cerrar</button>
               <button
@@ -1216,33 +1251,50 @@ const itemsSeleccionados = Object.values(notaItems || {})
           </div>
         )}
       </Modal>
-      <Modal isOpen={!!modalBaja} onClose={() => !procesando && setModalBaja(null)} title="Comunicación de baja (RA)" size="sm">
-        <div className="vt-sy-3 text-sm">
-          <p>
-            Se anulará ante SUNAT la factura <strong className="font-mono">{modalBaja?.factura?.numero_factura}</strong> por {fmt(modalBaja?.factura?.total)}, sin emitir Nota de Crédito.
-            {modalBaja?.diasRestantes != null && (
-              <span className="text-muted"> {modalBaja.diasRestantes === 0 ? 'Hoy es el último día para hacerlo.' : `Quedan ${modalBaja.diasRestantes} día(s) del plazo de 7.`}</span>
-            )}
-          </p>
-          <div className="text-xs bg-amber-50 border border-amber-200 text-amber-700 rounded px-2 py-1">
-            <p className="font-semibold">Qué pasará si SUNAT la acepta:</p>
-            <ul className="list-disc vt-pl-4">
-              <li>Es definitivo: la factura no se puede recuperar.</li>
-              <li>En SUNAT figurará como anulada, con monto 0.</li>
+     <Modal isOpen={!!modalBaja} onClose={() => !procesando && setModalBaja(null)} title="Comunicación de baja (RA)" size="sm">
+  {(() => {
+    const esNotaBaja = ['07', '08'].includes(String(modalBaja?.factura?.codigo_tipo_sunat));
+    const docLabel = modalBaja?.factura?.codigo_tipo_sunat === '07'
+      ? 'la Nota de Crédito'
+      : modalBaja?.factura?.codigo_tipo_sunat === '08'
+        ? 'la Nota de Débito'
+        : 'la factura';
+
+    return (
+      <div className="vt-sy-3 text-sm">
+        <p>
+          Se anulará ante SUNAT {docLabel} <strong className="font-mono">{modalBaja?.factura?.numero_factura}</strong> por {fmt(modalBaja?.factura?.total)}.
+          {modalBaja?.diasRestantes != null && (
+            <span className="text-muted"> {modalBaja.diasRestantes === 0 ? 'Hoy es el último día para hacerlo.' : `Quedan ${modalBaja.diasRestantes} día(s) del plazo de 7.`}</span>
+          )}
+        </p>
+        <div className="text-xs bg-amber-50 border border-amber-200 text-amber-700 rounded px-2 py-1">
+          <p className="font-semibold">Qué pasará si SUNAT la acepta:</p>
+          <ul className="list-disc vt-pl-4">
+            <li>Es definitivo: el comprobante no se puede recuperar.</li>
+            <li>En SUNAT figurará como anulado, con monto 0.</li>
+            {esNotaBaja ? (
+              <li>La factura de origen seguirá vigente por su importe original.</li>
+            ) : (
               <li>La orden quedará sin factura y lista para volver a facturar.</li>
-              <li>Stock y pagos no cambian: cualquier devolución se registra aparte.</li>
-            </ul>
-          </div>
-          <div>
-            <label className="block text-xs text-muted mb-1">Motivo de la baja (se envía a SUNAT y aparecerá en el PDF y en el historial)</label>
-            <textarea className="form-input w-full" rows={3} value={bajaMotivo} onChange={(e) => setBajaMotivo(e.target.value)} placeholder="Ej: Error en los datos del cliente" />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button className="btn btn-sm btn-outline" onClick={() => setModalBaja(null)} disabled={procesando}>Cancelar</button>
-            <button className="btn btn-sm btn-danger" onClick={handleBaja} disabled={procesando || !bajaMotivo.trim()}>{procesando ? 'Enviando… (hasta 1 min)' : `Dar de baja ${modalBaja?.factura?.numero_factura || ''}`.trim()}</button>
-          </div>
+            )}
+            <li>Stock y pagos no cambian: cualquier devolución se registra aparte.</li>
+          </ul>
         </div>
-      </Modal>
+        <div>
+          <label className="block text-xs text-muted mb-1">Motivo de la baja (se envía a SUNAT y aparecerá en el PDF y en el historial)</label>
+          <textarea className="form-input w-full" rows={3} value={bajaMotivo} onChange={(e) => setBajaMotivo(e.target.value)} placeholder="Ej: Error en emisión del comprobante" />
+        </div>
+        <div className="flex justify-end gap-2">
+          <button className="btn btn-sm btn-outline" onClick={() => setModalBaja(null)} disabled={procesando}>Cancelar</button>
+          <button className="btn btn-sm btn-danger" onClick={handleBaja} disabled={procesando || !bajaMotivo.trim()}>
+            {procesando ? 'Enviando… (hasta 1 min)' : `Dar de baja ${modalBaja?.factura?.numero_factura || ''}`.trim()}
+          </button>
+        </div>
+      </div>
+    );
+  })()}
+</Modal>
     </div>
   );
 }

@@ -1027,7 +1027,7 @@ const itemsSeleccionados = Object.values(notaItems || {})
           </div>
         )}
       </Modal>
-   <Modal
+  <Modal
         isOpen={modalEmitir}
         onClose={() => !procesando && setModalEmitir(false)}
         title={emitStep === 1 ? 'Emitir Factura Electrónica (SEE)' : 'Preliminar de Factura Electrónica'}
@@ -1251,50 +1251,52 @@ const itemsSeleccionados = Object.values(notaItems || {})
           </div>
         )}
       </Modal>
-     <Modal isOpen={!!modalBaja} onClose={() => !procesando && setModalBaja(null)} title="Comunicación de baja (RA)" size="sm">
-  {(() => {
-    const esNotaBaja = ['07', '08'].includes(String(modalBaja?.factura?.codigo_tipo_sunat));
-    const docLabel = modalBaja?.factura?.codigo_tipo_sunat === '07'
-      ? 'la Nota de Crédito'
-      : modalBaja?.factura?.codigo_tipo_sunat === '08'
-        ? 'la Nota de Débito'
-        : 'la factura';
 
-    return (
-      <div className="vt-sy-3 text-sm">
-        <p>
-          Se anulará ante SUNAT {docLabel} <strong className="font-mono">{modalBaja?.factura?.numero_factura}</strong> por {fmt(modalBaja?.factura?.total)}.
-          {modalBaja?.diasRestantes != null && (
-            <span className="text-muted"> {modalBaja.diasRestantes === 0 ? 'Hoy es el último día para hacerlo.' : `Quedan ${modalBaja.diasRestantes} día(s) del plazo de 7.`}</span>
-          )}
-        </p>
-        <div className="text-xs bg-amber-50 border border-amber-200 text-amber-700 rounded px-2 py-1">
-          <p className="font-semibold">Qué pasará si SUNAT la acepta:</p>
-          <ul className="list-disc vt-pl-4">
-            <li>Es definitivo: el comprobante no se puede recuperar.</li>
-            <li>En SUNAT figurará como anulado, con monto 0.</li>
-            {esNotaBaja ? (
-              <li>La factura de origen seguirá vigente por su importe original.</li>
-            ) : (
-              <li>La orden quedará sin factura y lista para volver a facturar.</li>
-            )}
-            <li>Stock y pagos no cambian: cualquier devolución se registra aparte.</li>
-          </ul>
-        </div>
-        <div>
-          <label className="block text-xs text-muted mb-1">Motivo de la baja (se envía a SUNAT y aparecerá en el PDF y en el historial)</label>
-          <textarea className="form-input w-full" rows={3} value={bajaMotivo} onChange={(e) => setBajaMotivo(e.target.value)} placeholder="Ej: Error en emisión del comprobante" />
-        </div>
-        <div className="flex justify-end gap-2">
-          <button className="btn btn-sm btn-outline" onClick={() => setModalBaja(null)} disabled={procesando}>Cancelar</button>
-          <button className="btn btn-sm btn-danger" onClick={handleBaja} disabled={procesando || !bajaMotivo.trim()}>
-            {procesando ? 'Enviando… (hasta 1 min)' : `Dar de baja ${modalBaja?.factura?.numero_factura || ''}`.trim()}
-          </button>
-        </div>
-      </div>
-    );
-  })()}
-</Modal>
+      {/* Modal de comunicación de baja */}
+      <Modal isOpen={!!modalBaja} onClose={() => !procesando && setModalBaja(null)} title="Comunicación de baja (RA)" size="sm">
+        {(() => {
+          const esNotaBaja = ['07', '08'].includes(String(modalBaja?.factura?.codigo_tipo_sunat));
+          const docLabel = modalBaja?.factura?.codigo_tipo_sunat === '07'
+            ? 'la Nota de Crédito'
+            : modalBaja?.factura?.codigo_tipo_sunat === '08'
+              ? 'la Nota de Débito'
+              : 'la factura';
+
+          return (
+            <div className="vt-sy-3 text-sm">
+              <p>
+                Se anulará ante SUNAT {docLabel} <strong className="font-mono">{modalBaja?.factura?.numero_factura}</strong> por {fmt(modalBaja?.factura?.total)}.
+                {modalBaja?.diasRestantes != null && (
+                  <span className="text-muted"> {modalBaja.diasRestantes === 0 ? 'Hoy es el último día para hacerlo.' : `Quedan ${modalBaja.diasRestantes} día(s) del plazo de 7.`}</span>
+                )}
+              </p>
+              <div className="text-xs bg-amber-50 border border-amber-200 text-amber-700 rounded px-2 py-1">
+                <p className="font-semibold">Qué pasará si SUNAT la acepta:</p>
+                <ul className="list-disc vt-pl-4">
+                  <li>Es definitivo: el comprobante no se puede recuperar.</li>
+                  <li>En SUNAT figurará como anulado, con monto 0.</li>
+                  {esNotaBaja ? (
+                    <li>La factura de origen seguirá vigente por su importe original.</li>
+                  ) : (
+                    <li>La orden quedará sin factura y lista para volver a facturar.</li>
+                  )}
+                  <li>Stock y pagos no cambian: cualquier devolución se registra aparte.</li>
+                </ul>
+              </div>
+              <div>
+                <label className="block text-xs text-muted mb-1">Motivo de la baja (se envía a SUNAT y aparecerá en el PDF y en el historial)</label>
+                <textarea className="form-input w-full" rows={3} value={bajaMotivo} onChange={(e) => setBajaMotivo(e.target.value)} placeholder="Ej: Error en emisión del comprobante" />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button className="btn btn-sm btn-outline" onClick={() => setModalBaja(null)} disabled={procesando}>Cancelar</button>
+                <button className="btn btn-sm btn-danger" onClick={handleBaja} disabled={procesando || !bajaMotivo.trim()}>
+                  {procesando ? 'Enviando… (hasta 1 min)' : `Dar de baja ${modalBaja?.factura?.numero_factura || ''}`.trim()}
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </Modal>
     </div>
   );
 }

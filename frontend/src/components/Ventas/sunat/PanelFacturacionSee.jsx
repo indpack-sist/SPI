@@ -3,7 +3,7 @@ import { Zap, FileText, RefreshCw, FileMinus, Ban, FileCode, FileCheck, Pencil, 
 import Modal from '../../UI/Modal';
 import Alert from '../../UI/Alert';
 import BadgeEstadoSunat from './BadgeEstadoSunat';
-import { sunatAPI } from '../../../config/api';
+import { sunatAPI } from '../../../config/api'; 
 import '../../../pages/Ventas/Ventas.css';
 const MOTIVOS = {
   '07': [
@@ -538,16 +538,7 @@ const itemsSeleccionados = Object.values(notaItems || {})
     <Ban size={13} className="mr-1" /> Baja
   </button>
 )}
-{!soloLectura && (esFactura || esNC || esND) && aceptado && (
-  <button
-    className="btn btn-xs btn-danger"
-    onClick={() => { setBajaMotivo(''); setModalBaja({ factura: f, diasRestantes: diasEmitida === null ? null : 7 - diasEmitida }); }}
-    disabled={procesando || bajaVencida || bajaEnProceso}
-    title={bajaEnProceso ? 'Baja en proceso: esperando respuesta de SUNAT' : bajaVencida ? 'Plazo de baja vencido (más de 7 días)' : 'Anular ante SUNAT mediante Comunicación de Baja (hasta 7 días desde emisión)'}
-  >
-    <Ban size={13} className="mr-1" /> Baja
-  </button>
-)}
+
                 </div>
                 {esRechazo && (f.sunat_response_desc || f.sunat_response_code) && (
                   <div className="w-full text-xs bg-red-50 border border-red-200 vt-text-danger rounded px-2 py-1">
@@ -885,17 +876,7 @@ const itemsSeleccionados = Object.values(notaItems || {})
     Continuar
   </button>
 </div>
-            <div className="flex justify-end gap-2 pt-2 border-t border-gray-200">
-              <button className="btn btn-sm btn-outline" onClick={() => setModalNota(null)} disabled={procesando}>Cerrar</button>
-              <button
-                className="btn btn-sm btn-primary"
-                onClick={() => setNotaStep(2)}
-                disabled={procesando || !notaSustento.trim() || notaCatalogoLoading || !disminucionValida}
-              >
-                Continuar
-              </button>
-            </div>
-          </div>
+     </div>    
         )}
 
         {notaStep === 2 && (

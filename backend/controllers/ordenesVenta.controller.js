@@ -2457,9 +2457,11 @@ export async function descargarPDFOrdenVenta(req, res) {
         dov.cantidad,
         dov.precio_unitario,
         dov.descuento_porcentaje,
-        p.codigo AS codigo_producto,
-COALESCE(NULLIF(dov.descripcion, ''), p.nombre, dov.descripcion_libre) AS producto
-        COALESCE(p.unidad_medida, dov.unidad_medida_libre) AS unidad_medida,
+            p.codigo AS codigo_producto,
+COALESCE(NULLIF(dov.descripcion, ''), p.nombre, dov.descripcion_libre) AS producto,
+COALESCE(p.unidad_medida, dov.unidad_medida_libre) AS unidad_medida,
+
+
         p.peso_unitario
       FROM detalle_orden_venta dov
       LEFT JOIN productos p ON dov.id_producto = p.id_producto
@@ -3908,7 +3910,8 @@ export async function descargarPDFGuiaInterna(req, res) {
         dov.precio_unitario,
         dov.descuento_porcentaje,
         p.codigo AS codigo_producto,
-        COALESCE(p.nombre, dov.descripcion_libre) AS producto,
+        COALESCE(NULLIF(dov.descripcion, ''), p.nombre, dov.descripcion_libre) AS producto,
+
         COALESCE(p.unidad_medida, dov.unidad_medida_libre) AS unidad_medida
       FROM detalle_orden_venta dov
       LEFT JOIN productos p ON dov.id_producto = p.id_producto

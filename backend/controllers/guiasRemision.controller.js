@@ -193,13 +193,14 @@ export async function getGuiaRemisionById(req, res) {
       SELECT
         dgr.*,
         p.codigo AS codigo_producto,
-        COALESCE(p.nombre, dgr.descripcion) AS producto,
+        COALESCE(NULLIF(dgr.descripcion, ''), NULLIF(dov.descripcion, ''), p.nombre) AS producto,
         COALESCE(p.unidad_medida, dgr.unidad_medida) AS unidad_medida_producto,
         p.stock_actual,
         p.id_tipo_inventario,
         ti.nombre AS tipo_inventario
       FROM detalle_guia_remision dgr
       LEFT JOIN productos p ON dgr.id_producto = p.id_producto
+      LEFT JOIN detalle_orden_venta dov ON dgr.id_detalle_orden = dov.id_detalle
       LEFT JOIN tipos_inventario ti ON p.id_tipo_inventario = ti.id_tipo_inventario
       WHERE dgr.id_guia = ?
       ORDER BY dgr.id_detalle
@@ -489,12 +490,15 @@ export async function createGuiaRemision(req, res) {
       });
     }
     
+          const mapaDescripcionOrden = new Map();
+
     for (const item of detalle) {
       const detalleOrdenResult = await executeQuery(`
         SELECT
           dov.cantidad,
           dov.cantidad_despachada,
           dov.es_producto_libre,
+          dov.descripcion,
           dov.descripcion_libre,
           dov.id_producto,
           p.codigo,
@@ -515,7 +519,14 @@ export async function createGuiaRemision(req, res) {
 
       const detalleOrden = detalleOrdenResult.data[0];
       const esLibre = Number(detalleOrden.es_producto_libre) === 1;
-      const nombreItem = detalleOrden.nombre || detalleOrden.descripcion_libre || 'Ítem';
+      const nombreItem = (detalleOrden.descripcion && detalleOrden.descripcion.trim() !== '')
+        ? detalleOrden.descripcion.trim()
+        : (detalleOrden.nombre || detalleOrden.descripcion_libre || 'Ítem');
+      mapaDescripcionOrden.set(Number(item.id_detalle_orden), nombreItem);
+
+  
+
+
       const codigoItem = detalleOrden.codigo || 'libre';
       const cantidadOrden = parseFloat(detalleOrden.cantidad);
       const yaEnGuias = mapaEnGuias.get(Number(item.id_detalle_orden)) || 0;
@@ -684,9 +695,13 @@ export async function createGuiaRemision(req, res) {
         item.id_detalle_orden,
         item.id_producto || null,
         parseFloat(item.cantidad),
-        item.unidad_medida || 'NIU',
-        item.descripcion || item.producto || '',
+         item.unidad_medida || 'NIU',
+        (item.descripcion && item.descripcion.trim() !== '')
+          ? item.descripcion.trim()
+          : (mapaDescripcionOrden.get(Number(item.id_detalle_orden)) || item.producto || ''),
         parseFloat(item.peso_unitario_kg) || 0,
+
+
         pesoTotal,
         esComex ? (item.subpartida_nacional || null) : null,
         esComex ? (item.dam_serie || null) : null,

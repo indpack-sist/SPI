@@ -335,10 +335,13 @@ const emisionDateTime = `${emision} ${hora}`;
         throw new AppError('La factura (01) requiere un cliente con RUC de 11 dígitos', 422);
       }
 
-      const [detalle] = await conn.query(
-        'SELECT d.*, p.codigo, p.nombre, p.codigo_unidad_sunat ' +
-        'FROM detalle_orden_venta d JOIN productos p ON p.id_producto = d.id_producto ' +
+
+       const [detalle] = await conn.query(
+        'SELECT d.*, p.codigo, COALESCE(NULLIF(d.descripcion, \'\'), NULLIF(d.descripcion_libre, \'\'), p.nombre) AS nombre, p.codigo_unidad_sunat ' +
+        'FROM detalle_orden_venta d LEFT JOIN productos p ON p.id_producto = d.id_producto ' +
         'WHERE d.id_orden_venta = ?', [id_orden_venta]);
+
+
       const [[empresa]] = await conn.query('SELECT * FROM empresa_config WHERE id = 1');
       if (!empresa) throw new AppError('Falta la configuración de la empresa emisora', 422);
       if (esExport) validarUbicacionEntregaExportacion(empresa);
@@ -484,9 +487,9 @@ export async function reenviarComprobante(req, res, next) {
       const esExport = Number(ov.es_exportacion) === 1;
       if (esExport) validarUbicacionEntregaExportacion(empresa);
 
-      const [detalle] = await conn.query(
-        'SELECT d.*, p.codigo, p.nombre, p.codigo_unidad_sunat ' +
-        'FROM detalle_orden_venta d JOIN productos p ON p.id_producto = d.id_producto ' +
+       const [detalle] = await conn.query(
+        'SELECT d.*, p.codigo, COALESCE(NULLIF(d.descripcion, \'\'), NULLIF(d.descripcion_libre, \'\'), p.nombre) AS nombre, p.codigo_unidad_sunat ' +
+        'FROM detalle_orden_venta d LEFT JOIN productos p ON p.id_producto = d.id_producto ' +
         'WHERE d.id_orden_venta = ?', [f.id_orden_venta]);
 
       const [snapshot] = await conn.query(
@@ -561,10 +564,11 @@ export async function previewComprobante(req, res, next) {
     const [[ov]] = await pool.query('SELECT * FROM ordenes_venta WHERE id_orden_venta = ?', [id_orden_venta]);
     if (!ov) throw new AppError('Orden de venta no existe', 404);
 
-    const [detalle] = await pool.query(
-      'SELECT d.*, p.codigo, p.nombre, p.codigo_unidad_sunat ' +
-      'FROM detalle_orden_venta d JOIN productos p ON p.id_producto = d.id_producto ' +
+          const [detalle] = await pool.query(
+      'SELECT d.*, p.codigo, COALESCE(NULLIF(d.descripcion, \'\'), NULLIF(d.descripcion_libre, \'\'), p.nombre) AS nombre, p.codigo_unidad_sunat ' +
+      'FROM detalle_orden_venta d LEFT JOIN productos p ON p.id_producto = d.id_producto ' +
       'WHERE d.id_orden_venta = ?', [id_orden_venta]);
+
 
     const facturadoMap = await facturadoPorLineaOV(pool, id_orden_venta);
     const detalleEmitir = recortarDetalleParaFacturar(detalle, facturadoMap, req.body.lineas);
@@ -700,12 +704,15 @@ async function detalleFacturaAfectada(db, ref) {
   );
   if (snapshot.length) return snapshot;
 
-  const [detalleOv] = await db.query(
-    'SELECT d.*, p.codigo, p.nombre, p.codigo_unidad_sunat ' +
-    'FROM detalle_orden_venta d JOIN productos p ON p.id_producto = d.id_producto ' +
+
+ const [detalleOv] = await db.query(
+    'SELECT d.*, p.codigo, COALESCE(NULLIF(d.descripcion, \'\'), NULLIF(d.descripcion_libre, \'\'), p.nombre) AS nombre, p.codigo_unidad_sunat ' +
+    'FROM detalle_orden_venta d LEFT JOIN productos p ON p.id_producto = d.id_producto ' +
     'WHERE d.id_orden_venta = ?',
     [ref.id_orden_venta]
   );
+
+
   return detalleOv;
 }
 
@@ -1618,10 +1625,12 @@ export async function generarPdfComprobante(req, res, next) {
 
     const [[emisor]] = await pool.query('SELECT * FROM empresa_config WHERE id = 1');
     const [[cliente]] = await pool.query('SELECT * FROM clientes WHERE id_cliente = ?', [f.id_cliente]);
-    let [detalle] = await pool.query(
-      'SELECT d.cantidad, d.precio_unitario, d.descuento_porcentaje, p.codigo, p.nombre, ' +
-      'p.codigo_unidad_sunat AS unidad FROM detalle_orden_venta d JOIN productos p ON p.id_producto = d.id_producto ' +
+      let [detalle] = await pool.query(
+      'SELECT d.cantidad, d.precio_unitario, d.descuento_porcentaje, p.codigo, ' +
+      'COALESCE(NULLIF(d.descripcion, \'\'), NULLIF(d.descripcion_libre, \'\'), p.nombre) AS nombre, ' +
+      'p.codigo_unidad_sunat AS unidad FROM detalle_orden_venta d LEFT JOIN productos p ON p.id_producto = d.id_producto ' +
       'WHERE d.id_orden_venta = ?', [f.id_orden_venta]);
+
     try {
       const [snapshot] = await pool.query(
         `SELECT cantidad, valor_unitario AS precio_unitario, 0 AS descuento_porcentaje,
@@ -1909,7 +1918,9 @@ export async function generarPdfGuia(req, res, next) {
           return {
             ...d,
             codigo: d.codigo || null,
-            nombre: d.nombre || d.descripcion_documento,
+            nombre: (d.descripcion_documento && d.descripcion_documento.trim() !== '')
+              ? d.descripcion_documento.trim()
+              : d.nombre,
             codigo_unidad_sunat: esLibre ? (d.unidad_documento_sunat || 'NIU') : d.codigo_unidad_sunat,
           };
         });

@@ -850,21 +850,27 @@ useEffect(() => {
       formData.append('estado_verificacion_oc', pendingVerifOC.current || 'Sin verificar');
 
       const esMuestraSubmit = Number(formCabecera.es_muestra) === 1;
-      formData.append('detalle', JSON.stringify(detalle.map((item, index) => ({
-        id_producto: item.es_producto_libre ? null : item.id_producto,
-        es_producto_libre: item.es_producto_libre ? 1 : 0,
-        descripcion_libre: item.es_producto_libre ? (String(item.producto || item.descripcion_libre || '').trim()) : null,
-        unidad_medida_libre: item.es_producto_libre ? (item.unidad_medida || 'NIU') : null,
-        codigo_bien: item.codigo_bien ? String(item.codigo_bien).trim() : null,
-        cantidad: parseFloat(item.cantidad),
-        precio_base: esMuestraSubmit ? 0 : parseFloat(item.precio_base),
-        precio_unitario: esMuestraSubmit ? 0 : parseFloat(item.precio_venta),
-        id_lista_origen: item.es_producto_libre ? null : (item.id_lista_origen || null),
-        precio_lista_snapshot: item.precio_lista_snapshot != null ? parseFloat(item.precio_lista_snapshot) : null,
-        porcentaje_comision: 0,
-        descuento_porcentaje: 0,
-        orden: index + 1
-      }))));
+      
+           formData.append('detalle', JSON.stringify(detalle.map((item, index) => ({
+  id_producto: item.es_producto_libre ? null : item.id_producto,
+  descripcion: item.es_producto_libre ? null : (String(item.producto || item.descripcion || '').trim() || null),
+  es_producto_libre: item.es_producto_libre ? 1 : 0,
+  descripcion_libre: item.es_producto_libre ? (String(item.producto || item.descripcion_libre || '').trim()) : null,
+  unidad_medida_libre: item.es_producto_libre ? (item.unidad_medida || 'NIU') : null,
+  codigo_bien: item.codigo_bien ? String(item.codigo_bien).trim() : null,
+  cantidad: parseFloat(item.cantidad),
+  precio_base: esMuestraSubmit ? 0 : parseFloat(item.precio_base),
+  precio_unitario: esMuestraSubmit ? 0 : parseFloat(item.precio_venta),
+  id_lista_origen: item.es_producto_libre ? null : (item.id_lista_origen || null),
+  precio_lista_snapshot: item.precio_lista_snapshot != null ? parseFloat(item.precio_lista_snapshot) : null,
+  porcentaje_comision: 0,
+  descuento_porcentaje: 0,
+  orden: index + 1
+}))));
+
+
+
+
 
       const ocRestantes = getArrayFromUrls(archivosPrevios.orden_compra_url);
       if (archivosPrevios.orden_compra_url === null || ocRestantes.length === 0) {
@@ -1310,7 +1316,7 @@ useEffect(() => {
                                 </span>
                               </td>
                             )}
-                            <td>
+<td>
                               {item.es_producto_libre ? (
                                 <div className="vt-stack-sm">
                                   <input
@@ -1331,30 +1337,41 @@ useEffect(() => {
                                   />
                                 </div>
                               ) : (
-                                <>
-                                  <div className="font-medium">{item.producto}</div>
+                                <div className="vt-stack-sm">
+                                  <input
+                                    type="text"
+                                    className="form-input vt-input-sm font-medium"
+                                    value={item.producto}
+                                    onChange={(e) => handleItemCampoChange(index, 'producto', e.target.value)}
+                                    placeholder="Descripción del producto en esta orden"
+                                  />
                                   <div className="text-xs text-muted font-mono">{item.codigo_producto}</div>
-                                </>
+                                </div>
                               )}
                             </td>
-                            {esMuestra && (
-                              <td>
-                                <input
-                                  type="text"
-                                  className="form-input vt-input-sm font-mono"
-                                  placeholder="Opcional (13 díg.)"
-                                  value={item.codigo_bien || ''}
-                                  onChange={(e) => handleItemCampoChange(index, 'codigo_bien', e.target.value.replace(/[^0-9]/g, ''))}
-                                  maxLength={14}
-                                />
-                              </td>
-                            )}
-                            <td>
-                              <input
-  type="text"
-  inputMode="decimal"
-  className="form-input text-right vt-input-sm"
-  value={item.cantidad}
+                      {esMuestra && (
+  <td>
+    <input
+      type="text"
+      className="form-input vt-input-sm font-mono"
+      placeholder="Opcional (13 díg.)"
+      value={item.codigo_bien || ''}
+      onChange={(e) => handleItemCampoChange(index, 'codigo_bien', e.target.value.replace(/[^0-9]/g, ''))}
+      maxLength={14}
+    />
+  </td>
+)}
+<td>
+  <input
+    type="text"
+    inputMode="decimal"
+    className="form-input text-right vt-input-sm"
+    value={item.cantidad}    
+
+
+
+
+
   onChange={(e) => {
     const val = e.target.value.replace(',', '.');
     if (val === '' || /^\d*\.?\d*$/.test(val)) handleCantidadChange(index, val);
@@ -2128,3 +2145,4 @@ useEffect(() => {
 }
 
 export default NuevaOrdenVenta;
+

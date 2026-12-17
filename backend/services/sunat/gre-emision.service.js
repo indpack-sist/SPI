@@ -302,7 +302,9 @@ export async function emitirGuiaGre(idGuia, idEmpleado = null, observacionOverri
           return {
             ...d,
             codigo: d.codigo || null,
-            nombre: d.nombre || d.descripcion_documento,
+nombre: (d.descripcion_documento && d.descripcion_documento.trim() !== '')
+  ? d.descripcion_documento.trim()
+  : d.nombre,
             codigo_unidad_sunat: esLibre ? (d.unidad_documento_sunat || 'NIU') : d.codigo_unidad_sunat,
           };
         });
@@ -539,7 +541,10 @@ export async function validarGuiaRemisionPrevia(idGuia) {
         codigo_unidad_sunat: d.unidad_documento_sunat || d.codigo_unidad_sunat }))
     : detalle.map((d) => ({ ...d,
         codigo: d.codigo || null,
-        nombre: d.nombre || d.descripcion_documento,
+       nombre: (d.descripcion_documento && d.descripcion_documento.trim() !== '')
+  ? d.descripcion_documento.trim()
+  : d.nombre,
+
         codigo_unidad_sunat: d.id_producto == null ? (d.unidad_documento_sunat || 'NIU') : d.codigo_unidad_sunat }));
 
   let docsComex = [];

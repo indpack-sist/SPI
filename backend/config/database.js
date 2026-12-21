@@ -72,9 +72,12 @@ export async function executeQuery(sql, params = []) {
 }
 
 function handleExecuteError(error, sql) {
-  console.error('Error de base de datos:', error.code || error.message);
-  if (process.env.NODE_ENV !== 'production') {
-    console.error(sql);
+  const cleanSql = typeof sql === 'string' ? sql.replace(/\s+/g, ' ').trim().slice(0, 260) : '';
+  console.error('Error de base de datos:', error.code || error.message, '|', error.sqlMessage || '');
+  if (cleanSql) {
+    console.error('SQL:', cleanSql);
+  }
+  if (process.env.NODE_ENV !== 'production' && error.stack) {
     console.error(error.stack);
   }
 

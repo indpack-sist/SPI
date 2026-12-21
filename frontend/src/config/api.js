@@ -641,6 +641,7 @@ export const inventarioAPI = {
 export const dashboard = {
   getResumen: (params) => api.get('/dashboard/resumen', { params }),
   
+  getVentasPorCliente: (params) => api.get('/dashboard/ventas-cliente', { params }),
   getInventarioValorizado: (params) => api.get('/dashboard/inventario-valorizado', { params }),
   getProductosConCosto: () => api.get('/dashboard/productos-costo'),
   getEstadisticasMovimientos: (params) => api.get('/dashboard/estadisticas-movimientos', { params }),

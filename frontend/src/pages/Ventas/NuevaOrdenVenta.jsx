@@ -102,6 +102,7 @@ function NuevaOrdenVenta() {
     transporte_nombre: '',
     transporte_placa: '',
     transporte_conductor: '',
+    transporte_tipo_doc: 'DNI',
     transporte_dni: '',
     transporte_licencia: '',
     orden_compra_cliente: '',
@@ -288,7 +289,9 @@ useEffect(() => {
           id_conductor: orden.id_conductor || '',
           transporte_nombre: orden.transporte_nombre || '',
           transporte_placa: orden.transporte_placa || '',
+        
           transporte_conductor: orden.transporte_conductor || '',
+          transporte_tipo_doc: orden.transporte_tipo_doc || (orden.transporte_dni && orden.transporte_dni.length > 8 ? 'CE' : 'DNI'),
           transporte_dni: orden.transporte_dni || '',
           transporte_licencia: orden.transporte_licencia || '',
           orden_compra_cliente: orden.orden_compra_cliente || '',
@@ -828,6 +831,15 @@ useEffect(() => {
     }
     return null;
   };
+
+  if (formCabecera.tipo_entrega === 'Vehiculo Empresa Temporal') {
+      if (!formCabecera.transporte_conductor?.trim()) {
+        return 'Debe ingresar el nombre completo del conductor temporal.';
+      }
+      if (!formCabecera.transporte_placa?.trim()) {
+        return 'Debe ingresar la placa del vehículo temporal.';
+      }
+    }
 
   const submitActual = async () => {
     if (loading || submitCooldown.current) return;
@@ -1557,14 +1569,26 @@ useEffect(() => {
                 <h2 className="pg-panel-title"><Truck size={16} /> Logística y Transporte</h2>
               </div>
               <div className="pg-panel-body pg-stack">
+                
+
                 <div>
                   <label className="form-label">Tipo de Entrega</label>
                   <select 
                     className="form-select"
                     value={formCabecera.tipo_entrega}
-                    onChange={(e) => setFormCabecera({...formCabecera, tipo_entrega: e.target.value})}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFormCabecera(prev => ({
+                        ...prev,
+                        tipo_entrega: val,
+                        ...(val === 'Vehiculo Empresa Temporal'
+                          ? { id_vehiculo: '', id_conductor: '' }
+                          : {})
+                      }));
+                    }}
                   >
                     <option value="Vehiculo Empresa">Vehículo de Empresa</option>
+                    <option value="Vehiculo Empresa Temporal">Vehículo de la Empresa (Temporal)</option>
                     <option value="Transporte Privado">Transporte Privado</option>
                     <option value="Recojo Tienda">Recojo en Tienda</option>
                   </select>
@@ -1609,6 +1633,123 @@ useEffect(() => {
                     </div>
                   </>
                 )}
+
+
+{formCabecera.tipo_entrega === 'Vehiculo Empresa Temporal' && (
+                  <div className="vt-subbox vt-stack-sm">
+                    <div className="text-xs font-bold uppercase text-muted flex items-center gap-1">
+                      <User size={14} /> Conductor Temporal (No se guarda en Empleados)
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="form-label text-xs">Tipo Documento</label>
+                        <select
+                          className="form-select form-input-sm"
+                          value={formCabecera.transporte_tipo_doc || 'DNI'}
+                          onChange={(e) =>
+                            setFormCabecera({
+                              ...formCabecera,
+                              transporte_tipo_doc: e.target.value,
+                              transporte_dni: ''
+                            })
+                          }
+                        >
+                          <option value="DNI">DNI</option>
+                          <option value="CE">Carné de Extranjería</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="form-label text-xs">
+                          {formCabecera.transporte_tipo_doc === 'CE' ? 'N° Carné Extranjería' : 'DNI Conductor'}
+                        </label>
+                        <input
+                          type="text"
+                          className="form-input form-input-sm font-mono"
+                          placeholder={formCabecera.transporte_tipo_doc === 'CE' ? 'Ej: 001234567' : '12345678'}
+                          maxLength={formCabecera.transporte_tipo_doc === 'CE' ? 12 : 8}
+                          value={formCabecera.transporte_dni}
+                          onChange={(e) => {
+                            const esCE = formCabecera.transporte_tipo_doc === 'CE';
+                            const doc = esCE
+                              ? e.target.value.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 12)
+                              : e.target.value.replace(/\D/g, '').slice(0, 8);
+
+                            setFormCabecera({...formCabecera, transporte_dni: doc});
+
+                            if (!esCE) {
+                              consultaDocumento.dni('transporte_dni', doc, (datos) => {
+                                setFormCabecera(prev => ({
+                                  ...prev,
+                                  transporte_conductor: datos.nombre_completo,
+                                  transporte_licencia: datos.licencia || prev.transporte_licencia
+                                }));
+                              });
+                            }
+                          }}
+                        />
+                        {formCabecera.transporte_tipo_doc !== 'CE' && (
+                          <EstadoConsulta estado={consultaDocumento.estados.transporte_dni} />
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="form-label text-xs">Nombre Completo *</label>
+                      <input
+                        type="text"
+                        className="form-input form-input-sm"
+                        placeholder="Ej: Juan Pérez García"
+                        value={formCabecera.transporte_conductor}
+                        onChange={(e) => setFormCabecera({...formCabecera, transporte_conductor: e.target.value})}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="form-label text-xs">Licencia de Conducir</label>
+                      <input
+                        type="text"
+                        className="form-input form-input-sm font-mono"
+                        placeholder="N° Licencia"
+                        maxLength={20}
+                        value={formCabecera.transporte_licencia}
+                        onChange={(e) => setFormCabecera({...formCabecera, transporte_licencia: e.target.value.toUpperCase()})}
+                      />
+                    </div>
+
+                    <hr className="my-1" />
+
+                    <div className="text-xs font-bold uppercase text-muted flex items-center gap-1">
+                      <Truck size={14} /> Vehículo Temporal (No se guarda en Flota)
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="form-label text-xs">Placa del Vehículo *</label>
+                        <input
+                          type="text"
+                          className="form-input form-input-sm font-mono"
+                          placeholder="ABC-123"
+                          value={formCabecera.transporte_placa}
+                          onChange={(e) => setFormCabecera({...formCabecera, transporte_placa: e.target.value.toUpperCase()})}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="form-label text-xs">Marca / Modelo</label>
+                        <input
+                          type="text"
+                          className="form-input form-input-sm"
+                          placeholder="Ej: Toyota Hilux"
+                          value={formCabecera.transporte_nombre}
+                          onChange={(e) => setFormCabecera({...formCabecera, transporte_nombre: e.target.value})}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
 
                 {formCabecera.tipo_entrega === 'Transporte Privado' && (
                   <div className="vt-subbox vt-stack-sm">

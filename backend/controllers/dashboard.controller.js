@@ -281,6 +281,7 @@ export const obtenerTopProductos = async (req, res) => {
   }
 };
 
+
 export const obtenerProduccionFinalizada = async (req, res) => {
   try {
     const { fecha_inicio, fecha_fin } = req.query;
@@ -292,17 +293,28 @@ export const obtenerProduccionFinalizada = async (req, res) => {
       params.push(fecha_inicio, fecha_fin, fecha_inicio, fecha_fin);
     }
     const result = await executeQuery(
-      `SELECT p.nombre AS producto, p.codigo,
+      `SELECT
+        p.nombre AS producto,
+        p.codigo,
         COUNT(op.id_orden) AS total_ordenes,
         SUM(COALESCE(op.cantidad_producida, op.cantidad_unidades_producida, 0)) AS cantidad_total,
-        COALESCE(op.maquinista, 'Sin asignar') AS desglose_supervisores
+        COALESCE(
+          GROUP_CONCAT(DISTINCT NULLIF(TRIM(op.maquinista), '') ORDER BY op.maquinista SEPARATOR ', '),
+          'Sin asignar'
+        ) AS desglose_supervisores
        FROM ordenes_produccion op
        JOIN productos p ON op.id_producto_terminado = p.id_producto
        WHERE op.estado = 'Finalizada' ${whereDate}
        GROUP BY p.id_producto, p.nombre, p.codigo
-       ORDER BY total_ordenes DESC LIMIT ${limit}`,
+       ORDER BY total_ordenes DESC
+       LIMIT ${limit}`,
       params
     );
+
+    if (!result.success) {
+      return res.status(500).json({ success: false, error: result.error });
+    }
+
     res.json({
       success: true,
       data: (result.data || []).map((item) => ({
@@ -315,6 +327,7 @@ export const obtenerProduccionFinalizada = async (req, res) => {
     res.status(500).json({ success: false, error: error.message });
   }
 };
+
 
 export const obtenerClientesDashboard = async (req, res) => {
   try {

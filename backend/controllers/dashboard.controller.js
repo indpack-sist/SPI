@@ -281,7 +281,6 @@ export const obtenerTopProductos = async (req, res) => {
   }
 };
 
-
 export const obtenerProduccionFinalizada = async (req, res) => {
   try {
     const { fecha_inicio, fecha_fin } = req.query;
@@ -328,7 +327,6 @@ export const obtenerProduccionFinalizada = async (req, res) => {
   }
 };
 
-
 export const obtenerClientesDashboard = async (req, res) => {
   try {
     const result = await executeQuery('SELECT id_cliente, razon_social FROM clientes ORDER BY razon_social ASC');
@@ -343,6 +341,7 @@ export const obtenerVentasPorCliente = async (req, res) => {
     const {
       id_cliente,
       id_producto,
+      id_productos,
       fecha_inicio,
       fecha_fin,
       tipo_fecha = 'rango',
@@ -359,10 +358,20 @@ export const obtenerVentasPorCliente = async (req, res) => {
       whereClause += ' AND ov.id_cliente = ?';
       params.push(id_cliente);
     }
-    if (id_producto && id_producto !== 'TODOS') {
-      whereClause += ' AND dov.id_producto = ?';
-      params.push(id_producto);
+
+    const rawProductos = id_productos ?? id_producto;
+    const productosIds = Array.isArray(rawProductos)
+      ? rawProductos.filter((v) => v && v !== 'TODOS')
+      : typeof rawProductos === 'string' && rawProductos.trim() !== '' && rawProductos !== 'TODOS'
+        ? rawProductos.split(',').map((v) => v.trim()).filter(Boolean)
+        : [];
+
+    if (productosIds.length > 0) {
+      const placeholders = productosIds.map(() => '?').join(', ');
+      whereClause += ` AND dov.id_producto IN (${placeholders})`;
+      params.push(...productosIds);
     }
+
     if (moneda && moneda !== 'TODAS') {
       whereClause += ' AND ov.moneda = ?';
       params.push(moneda);
@@ -385,21 +394,52 @@ export const obtenerVentasPorCliente = async (req, res) => {
       params.push(fecha_inicio, fecha_fin);
     }
 
+    const esAgrupado = agrupacion === 'producto' || agrupacion === 'periodo' || agrupacion === 'orden';
     const havingParts = [];
     const havingParams = [];
+
     if (cantidad_min !== undefined && cantidad_min !== '') {
-      havingParts.push(agrupacion === 'detalle' ? 'dov.cantidad >= ?' : 'SUM(dov.cantidad) >= ?');
+      havingParts.push(!esAgrupado ? 'dov.cantidad >= ?' : 'SUM(dov.cantidad) >= ?');
       havingParams.push(Number(cantidad_min));
     }
     if (cantidad_max !== undefined && cantidad_max !== '') {
-      havingParts.push(agrupacion === 'detalle' ? 'dov.cantidad <= ?' : 'SUM(dov.cantidad) <= ?');
+      havingParts.push(!esAgrupado ? 'dov.cantidad <= ?' : 'SUM(dov.cantidad) <= ?');
       havingParams.push(Number(cantidad_max));
     }
 
     let query = '';
     let queryParams = [];
 
-    if (agrupacion === 'producto') {
+    if (agrupacion === 'orden') {
+      query = `
+        SELECT
+          DATE_FORMAT(ov.fecha_emision, '%Y-%m-%d') AS fecha,
+          CAST(ov.id_orden_venta AS CHAR) AS nro_orden,
+          c.id_cliente,
+          c.razon_social AS cliente,
+          GROUP_CONCAT(DISTINCT CONCAT(p.codigo, ' - ', p.nombre) ORDER BY p.nombre SEPARATOR ' | ') AS producto,
+          COUNT(*) AS items_count,
+          'UND' AS unidad,
+          SUM(COALESCE(dov.cantidad, 0)) AS cantidad,
+          CASE WHEN SUM(COALESCE(dov.cantidad, 0)) > 0
+            THEN SUM(COALESCE(dov.subtotal, dov.cantidad * dov.precio_unitario, 0)) / SUM(COALESCE(dov.cantidad, 0))
+            ELSE 0
+          END AS precio_unitario,
+          COALESCE(ov.moneda, 'PEN') AS moneda,
+          SUM(COALESCE(dov.subtotal, dov.cantidad * dov.precio_unitario, 0)) AS total
+        FROM ordenes_venta ov
+        INNER JOIN clientes c ON ov.id_cliente = c.id_cliente
+        INNER JOIN detalle_orden_venta dov ON ov.id_orden_venta = dov.id_orden_venta
+        INNER JOIN productos p ON dov.id_producto = p.id_producto
+        ${whereClause}
+        GROUP BY
+          ov.id_orden_venta, ov.fecha_emision,
+          c.id_cliente, c.razon_social, ov.moneda
+        ${havingParts.length ? `HAVING ${havingParts.join(' AND ')}` : ''}
+        ORDER BY ov.fecha_emision DESC, ov.id_orden_venta DESC
+      `;
+      queryParams = [...params, ...havingParams];
+    } else if (agrupacion === 'producto') {
       query = `
         SELECT
           MIN(DATE_FORMAT(ov.fecha_emision, '%Y-%m-%d')) AS fecha,
@@ -488,15 +528,22 @@ export const obtenerVentasPorCliente = async (req, res) => {
     }
 
     const result = await executeQuery(query, queryParams);
+    if (!result.success) {
+      throw new Error(result.error || 'Error al consultar ventas por cliente');
+    }
+
+    const rows = (result.data || []).map((row) => ({
+      ...row,
+      cantidad: parseFloat(row.cantidad || 0),
+      precio_unitario: parseFloat(row.precio_unitario || 0),
+      total: parseFloat(row.total || 0)
+    }));
+
     res.json({
       success: true,
-      data: (result.data || []).map((row) => ({
-        ...row,
-        cantidad: parseFloat(row.cantidad || 0),
-        precio_unitario: parseFloat(row.precio_unitario || 0),
-        total: parseFloat(row.total || 0)
-      })),
-      total: (result.data || []).length
+      data: rows,
+      total: rows.length,
+      message: rows.length === 0 ? 'No hay datos' : undefined
     });
   } catch (error) {
     console.error('Error al obtener ventas por cliente:', error);

@@ -1,13 +1,1 @@
-import express from 'express';
-import { verificarToken } from '../middleware/auth.js';
-import { 
-    getReporteComprasSIRE, 
-    getReporteVentasSIRE 
-} from '../controllers/reportesController.js';
-
-const router = express.Router();
-
-router.get('/sire/compras', verificarToken, getReporteComprasSIRE);
-router.get('/sire/ventas', verificarToken, getReporteVentasSIRE);
-
-export default router;
+import { Router } from 'express'; const router = Router(); export default router;

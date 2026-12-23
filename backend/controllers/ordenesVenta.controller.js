@@ -2450,31 +2450,33 @@ export async function descargarPDFOrdenVenta(req, res) {
 
     const orden = ordenResult.data[0];
 
-    const detalleResult = await executeQuery(`
+const detalleResult = await executeQuery(`
       SELECT
         dov.id_detalle,
         dov.id_producto,
         dov.cantidad,
         dov.precio_unitario,
         dov.descuento_porcentaje,
-            p.codigo AS codigo_producto,
-COALESCE(NULLIF(dov.descripcion, ''), p.nombre, dov.descripcion_libre) AS producto,
-COALESCE(p.unidad_medida, dov.unidad_medida_libre) AS unidad_medida,
-
-
+        p.codigo AS codigo_producto,
+        p.nombre AS producto,
+        p.unidad_medida,
         p.peso_unitario
       FROM detalle_orden_venta dov
       LEFT JOIN productos p ON dov.id_producto = p.id_producto
       WHERE dov.id_orden_venta = ?
-      ORDER BY COALESCE(NULLIF(dov.orden, 0), dov.id_detalle) ASC, dov.id_detalle ASC
+      ORDER BY dov.id_detalle ASC
     `, [id]);
 
     if (!detalleResult.success) {
       return res.status(500).json({ 
         success: false, 
-        error: 'Error al obtener detalle de la orden' 
+        error: detalleResult.error || 'Error al obtener detalle de la orden' 
       });
     }
+
+
+
+
 
     orden.detalle = detalleResult.data || [];
 

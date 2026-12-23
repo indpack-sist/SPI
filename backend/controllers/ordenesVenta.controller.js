@@ -2323,101 +2323,6 @@ export async function getEstadisticasOrdenesVenta(req, res) {
   }
 }
 
-export async function descargarPDFGuiaInternaSalida(req, res) {
-  try {
-    const { id, idSalida } = req.params;
-
-    const ordenResult = await executeQuery(`
-      SELECT 
-        ov.*,
-        cl.razon_social AS cliente,
-        cl.ruc AS ruc_cliente,
-        cl.direccion_despacho AS direccion_cliente_base,
-        cl.telefono AS telefono_cliente,
-        e.nombre_completo AS comercial,
-        e_conductor.nombre_completo AS conductor_nombre,
-        e_conductor.dni AS conductor_dni,
-        f.placa AS vehiculo_placa,
-        f.marca_modelo AS vehiculo_modelo,
-        c.numero_cotizacion
-      FROM ordenes_venta ov
-      LEFT JOIN clientes cl ON ov.id_cliente = cl.id_cliente
-      LEFT JOIN empleados e ON ov.id_comercial = e.id_empleado
-      LEFT JOIN empleados e_conductor ON ov.id_conductor = e_conductor.id_empleado
-      LEFT JOIN flota f ON ov.id_vehiculo = f.id_vehiculo
-      LEFT JOIN cotizaciones c ON ov.id_cotizacion = c.id_cotizacion
-      WHERE ov.id_orden_venta = ?
-    `, [id]);
-
-    if (!ordenResult.success || ordenResult.data.length === 0) {
-      return res.status(404).json({ success: false, error: 'Orden de venta no encontrada' });
-    }
-
-    const orden = ordenResult.data[0];
-
-    const salidaResult = await executeQuery(`
-      SELECT *
-      FROM salidas
-      WHERE id_salida = ?
-        AND (
-          id_orden_venta = ?
-          OR (
-            id_orden_venta IS NULL
-            AND (observaciones LIKE ? OR observaciones LIKE ?)
-          )
-        )
-    `, [idSalida, id, `%${orden.numero_orden}%`, `%Orden ${id}%`]);
-
-    if (!salidaResult.success || salidaResult.data.length === 0) {
-      return res.status(404).json({ success: false, error: 'Despacho no encontrado' });
-    }
-
-    const salida = salidaResult.data[0];
-    salida.observaciones = normalizarObservacionOrden(salida.observaciones, orden.numero_orden);
-
-    const matchGI = salida.observaciones.match(/GI-\d{4}-\d+/);
-    const numeroGuiaInterna = matchGI ? matchGI[0] : 'GI-PROV';
-
-   const detalleResult = await executeQuery(`
-      SELECT
-        ds.cantidad,
-        p.codigo AS codigo_producto,
-        COALESCE(NULLIF(dov.descripcion, ''), p.nombre, ds.descripcion_libre) AS producto,
-        COALESCE(p.unidad_medida, ds.unidad_medida_libre) AS unidad_medida
-      FROM detalle_salidas ds
-      LEFT JOIN productos p ON ds.id_producto = p.id_producto
-      LEFT JOIN detalle_orden_venta dov
-        ON dov.id_orden_venta = ? AND dov.id_producto = ds.id_producto
-      WHERE ds.id_salida = ?
-      ORDER BY COALESCE(NULLIF(dov.orden, 0), dov.id_detalle) ASC, p.codigo ASC
-    `, [id, idSalida]);
-
-    if (!detalleResult.success) {
-      return res.status(500).json({ success: false, error: 'Error al obtener detalle del despacho' });
-    }
-
-    const datosOrdenParaPDF = {
-      ...orden,
-      fecha_emision: salida.fecha_movimiento,
-      detalle: detalleResult.data,
-      direccion_entrega: orden.direccion_entrega || orden.direccion_cliente_base,
-      observaciones: salida.observaciones
-    };
-
-    const { generarPDFGuiaInterna } = await import('../utils/pdfGenerators/guiaInternaPDF.js');
-    const pdfBuffer = await generarPDFGuiaInterna(datosOrdenParaPDF, numeroGuiaInterna);
-    
-    const filename = `GuiaInterna-${numeroGuiaInterna}-${orden.numero_orden}.pdf`;
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.send(pdfBuffer);
-
-  } catch (error) {
-    console.error('Error en descargarPDFGuiaInternaSalida:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-}
-
 export async function descargarPDFOrdenVenta(req, res) {
   try {
     const { id } = req.params;
@@ -2457,22 +2362,20 @@ export async function descargarPDFOrdenVenta(req, res) {
         dov.cantidad,
         dov.precio_unitario,
         dov.descuento_porcentaje,
-            p.codigo AS codigo_producto,
-COALESCE(NULLIF(dov.descripcion, ''), p.nombre, dov.descripcion_libre) AS producto,
-COALESCE(p.unidad_medida, dov.unidad_medida_libre) AS unidad_medida,
-
-
+        p.codigo AS codigo_producto,
+        p.nombre AS producto,
+        p.unidad_medida,
         p.peso_unitario
       FROM detalle_orden_venta dov
       LEFT JOIN productos p ON dov.id_producto = p.id_producto
       WHERE dov.id_orden_venta = ?
-      ORDER BY COALESCE(NULLIF(dov.orden, 0), dov.id_detalle) ASC, dov.id_detalle ASC
+      ORDER BY dov.id_detalle ASC
     `, [id]);
 
     if (!detalleResult.success) {
       return res.status(500).json({ 
         success: false, 
-        error: 'Error al obtener detalle de la orden' 
+        error: detalleResult.error || 'Error al obtener detalle de la orden' 
       });
     }
 

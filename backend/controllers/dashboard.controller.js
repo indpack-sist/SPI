@@ -414,7 +414,7 @@ export const obtenerVentasPorCliente = async (req, res) => {
       query = `
         SELECT
           DATE_FORMAT(ov.fecha_emision, '%Y-%m-%d') AS fecha,
-          CAST(ov.id_orden_venta AS CHAR) AS nro_orden,
+          COALESCE(NULLIF(TRIM(ov.numero_orden), ''), CAST(ov.id_orden_venta AS CHAR)) AS nro_orden,
           c.id_cliente,
           c.razon_social AS cliente,
           GROUP_CONCAT(DISTINCT CONCAT(p.codigo, ' - ', p.nombre) ORDER BY p.nombre SEPARATOR ' | ') AS producto,
@@ -433,7 +433,7 @@ export const obtenerVentasPorCliente = async (req, res) => {
         INNER JOIN productos p ON dov.id_producto = p.id_producto
         ${whereClause}
         GROUP BY
-          ov.id_orden_venta, ov.fecha_emision,
+          ov.id_orden_venta, ov.numero_orden, ov.fecha_emision,
           c.id_cliente, c.razon_social, ov.moneda
         ${havingParts.length ? `HAVING ${havingParts.join(' AND ')}` : ''}
         ORDER BY ov.fecha_emision DESC, ov.id_orden_venta DESC
@@ -506,7 +506,7 @@ export const obtenerVentasPorCliente = async (req, res) => {
       query = `
         SELECT
           DATE_FORMAT(ov.fecha_emision, '%Y-%m-%d') AS fecha,
-          CAST(ov.id_orden_venta AS CHAR) AS nro_orden,
+          COALESCE(NULLIF(TRIM(ov.numero_orden), ''), CAST(ov.id_orden_venta AS CHAR)) AS nro_orden,
           c.id_cliente,
           c.razon_social AS cliente,
           p.id_producto,

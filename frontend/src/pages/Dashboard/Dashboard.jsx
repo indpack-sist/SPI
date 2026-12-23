@@ -550,12 +550,15 @@ function Dashboard() {
                 <option value="dia">Fecha: Día</option>
                 <option value="rango">Fecha: Rango</option>
               </select>
-
-              <select className="date-input" value={agrupacionFiltro} onChange={(e) => setAgrupacionFiltro(e.target.value)}>
+ 
+                          <select className="date-input" value={agrupacionFiltro} onChange={(e) => setAgrupacionFiltro(e.target.value)}>
                 <option value="producto">Agrupar: Producto</option>
                 <option value="periodo">Agrupar: Periodo</option>
+                <option value="orden">Agrupar: Orden de venta</option>
                 <option value="detalle">Agrupar: Detalle</option>
               </select>
+
+              
 
               <select className="date-input" value={monedaFiltro} onChange={(e) => setMonedaFiltro(e.target.value)}>
                 <option value="TODAS">PEN y USD</option>
@@ -641,9 +644,10 @@ function Dashboard() {
             )}
 
             <table className="table table-mobile">
-              <thead>
+<thead>
                 <tr>
                   <th>Fecha / Periodo</th>
+                  {agrupacionFiltro === 'orden' && <th>Nro. Orden</th>}
                   <th>Cliente</th>
                   <th>Producto</th>
                   <th className="text-right">Cantidad</th>
@@ -651,11 +655,15 @@ function Dashboard() {
                   <th className="text-right">Total</th>
                 </tr>
               </thead>
+
               <tbody>
                 {filasFiltro.length > 0 ? (
                   filasFiltro.map((r, i) => (
-                    <tr key={`${r.codigo}-${r.fecha}-${i}`}>
+                    <tr key={`${r.codigo}-${r.fecha}-${r.nroOrden}-${i}`}>
                       <td data-label="Fecha">{r.fecha}</td>
+                      {agrupacionFiltro === 'orden' && (
+                        <td data-label="Nro. Orden" className="font-bold">{r.nroOrden || '-'}</td>
+                      )}
                       <td data-label="Cliente" className="rank-name">{r.cliente || nombreClienteFiltro}</td>
                       <td data-label="Producto">
                         <div className="rank-name">{r.producto}</div>
@@ -672,12 +680,15 @@ function Dashboard() {
                   ))
                 ) : (
                   <tr>
-                    <td colSpan="6" className="text-center py-4 text-muted">
+                    <td colSpan={agrupacionFiltro === 'orden' ? 7 : 6} className="text-center py-4 text-muted">
                       {loadingFiltro ? 'Consultando...' : 'Configura tus filtros y pulsa Filtrar para ver o exportar a Excel.'}
                     </td>
                   </tr>
                 )}
               </tbody>
+
+
+
             </table>
           </div>
         </div>

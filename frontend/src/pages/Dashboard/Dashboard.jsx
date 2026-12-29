@@ -24,7 +24,7 @@ import {
   Legend,
   ResponsiveContainer
 } from 'recharts';
-import { dashboard } from '../../config/api';
+import { dashboard, clientesAPI, API_URL } from '../../config/api';
 import Loading from '../../components/UI/Loading';
 import Alert from '../../components/UI/Alert';
 import {
@@ -98,44 +98,47 @@ const obtenerProductoId = (p, idx = 0) => {
   return cod ? `cod:${cod}` : `idx:${idx}`;
 };
 
-const construirUrlApi = (ruta = '') => {
-  const limpia = String(ruta || '').startsWith('/') ? ruta : `/${ruta}`;
-  const base = String(
-    import.meta?.env?.VITE_API_URL || import.meta?.env?.VITE_BACKEND_URL || ''
-  )
-    .trim()
-    .replace(/\/+$/, '');
-  if (!base) return limpia;
-  if (base.endsWith('/api') && limpia.startsWith('/api/')) {
-    return `${base}${limpia.slice(4)}`;
+const extraerArreglo = (payload, keys = []) => {
+  if (!payload || typeof payload === 'string') return [];
+  if (Array.isArray(payload)) return payload;
+  for (const k of keys) {
+    if (Array.isArray(payload[k])) return payload[k];
   }
-  return `${base}${limpia}`;
+  if (payload.data && typeof payload.data === 'object') {
+    if (Array.isArray(payload.data)) return payload.data;
+    for (const k of keys) {
+      if (Array.isArray(payload.data[k])) return payload.data[k];
+    }
+  }
+  return [];
 };
 
-const fetchJsonSeguro = async (url, options = {}) => {
+const construirCandidatosUrl = (rutas = []) => {
+  const baseApi = String(API_URL || '').trim().replace(/\/+$/, '');
+  const baseSinApi = baseApi.endsWith('/api') ? baseApi.slice(0, -4) : baseApi;
+  const urls = [];
+
+  for (const ruta of rutas) {
+    const clean = ruta.startsWith('/') ? ruta : `/${ruta}`;
+    const sinApi = clean.startsWith('/api') ? clean.slice(4) : clean;
+    if (baseApi) urls.push(`${baseApi}${sinApi}`);
+    if (baseSinApi) urls.push(`${baseSinApi}${clean}`);
+    urls.push(clean);
+  }
+  return [...new Set(urls.filter(Boolean))];
+};
+
+const fetchJsonSeguro = async (url, headers = {}) => {
   const res = await fetch(url, {
-    ...options,
-    headers: {
-      Accept: 'application/json',
-      ...(options.headers || {})
-    }
+    headers: { Accept: 'application/json', ...headers }
   });
-  const contentType = (res.headers.get('content-type') || '').toLowerCase();
-  const texto = await res.text();
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} en ${url}`);
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  const txt = await res.text();
+  const trimmed = txt.trimStart().toLowerCase();
+  if (!res.ok || ct.includes('text/html') || trimmed.startsWith('<!doctype') || trimmed.startsWith('<html')) {
+    throw new Error(`Respuesta no JSON en ${url}`);
   }
-  const trimmed = texto.trimStart();
-  if (
-    contentType.includes('text/html') ||
-    trimmed.startsWith('<!DOCTYPE') ||
-    trimmed.startsWith('<!doctype') ||
-    trimmed.startsWith('<html') ||
-    !contentType.includes('application/json')
-  ) {
-    throw new Error(`Respuesta no JSON (HTML/rewrite) en ${url}`);
-  }
-  return JSON.parse(texto);
+  return JSON.parse(txt);
 };
 
 function Dashboard() {
@@ -151,12 +154,8 @@ function Dashboard() {
   const inicioMesStr = new Date(hoy.getFullYear(), hoy.getMonth(), 1).toISOString().split('T')[0];
 
   const [filtroPeriodo, setFiltroPeriodo] = useState('mes');
-  const [fechas, setFechas] = useState({
-    inicio: inicioMesStr,
-    fin: hoyStr
-  });
+  const [fechas, setFechas] = useState({ inicio: inicioMesStr, fin: hoyStr });
 
-  // Consulta avanzada
   const [busquedaCliente, setBusquedaCliente] = useState('');
   const [errorClientes, setErrorClientes] = useState(null);
   const [busquedaProducto, setBusquedaProducto] = useState('');
@@ -170,16 +169,12 @@ function Dashboard() {
   const [monedaFiltro, setMonedaFiltro] = useState('TODAS');
   const [cantMinFiltro, setCantMinFiltro] = useState('');
   const [cantMaxFiltro, setCantMaxFiltro] = useState('');
-  const [fechasFiltro, setFechasFiltro] = useState({
-    inicio: inicioMesStr,
-    fin: hoyStr
-  });
+  const [fechasFiltro, setFechasFiltro] = useState({ inicio: inicioMesStr, fin: hoyStr });
   const [filasFiltro, setFilasFiltro] = useState([]);
   const [filasExpandidas, setFilasExpandidas] = useState({});
   const [loadingFiltro, setLoadingFiltro] = useState(false);
   const [exportandoFiltro, setExportandoFiltro] = useState(false);
 
-  // Calendario
   const [calendarioAbierto, setCalendarioAbierto] = useState(false);
   const [modoSeleccionFecha, setModoSeleccionFecha] = useState('inicio');
   const [mesCalendario, setMesCalendario] = useState(() => {
@@ -208,19 +203,18 @@ function Dashboard() {
         dashboard.getEstadisticasMovimientos({ fecha_inicio: fInicio, fecha_fin: fFin }),
         dashboard.getProduccionFinalizada({ fecha_inicio: fInicio, fecha_fin: fFin })
       ]);
-      setResumen(resumenResponse.data);
-      setProduccionFinalizada(produccionResponse.data.data || []);
-      if (resumenResponse.data.tipo_cambio) {
-        setTipoCambio(resumenResponse.data.tipo_cambio);
+      const dataResumen = resumenResponse.data || {};
+      setResumen(dataResumen);
+      setProduccionFinalizada(produccionResponse.data?.data || []);
+      if (dataResumen.tipo_cambio) setTipoCambio(dataResumen.tipo_cambio);
+      if (Array.isArray(dataResumen.top_clientes) && dataResumen.top_clientes.length) {
+        setClientesFiltro((prev) => (prev.length ? prev : dataResumen.top_clientes));
       }
-      if (Array.isArray(resumenResponse.data.top_clientes)) {
-        setClientesFiltro((prev) => (prev.length ? prev : resumenResponse.data.top_clientes));
-      }
-      if (Array.isArray(resumenResponse.data.top_productos)) {
-        setProductosFiltro((prev) => (prev.length ? prev : resumenResponse.data.top_productos));
+      if (Array.isArray(dataResumen.top_productos) && dataResumen.top_productos.length) {
+        setProductosFiltro((prev) => (prev.length ? prev : dataResumen.top_productos));
       }
     } catch (err) {
-      setError(err.response?.data?.error || 'Error al cargar el dashboard');
+      setError(err?.response?.data?.error || err?.message || 'Error al cargar el dashboard');
     } finally {
       setLoading(false);
     }
@@ -236,33 +230,24 @@ function Dashboard() {
       const token = localStorage.getItem('token') || '';
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
+      let listCli = [];
       try {
-        let listCli = [];
-        if (typeof dashboard.getClientes === 'function') {
+        const rCli = await clientesAPI.getAll({ limit: 1000 });
+        listCli = extraerArreglo(rCli?.data, ['data', 'clientes']);
+      } catch {
+        listCli = [];
+      }
+      if (!listCli.length) {
+        for (const url of construirCandidatosUrl(['/api/dashboard/clientes', '/api/clientes'])) {
           try {
-            const rCli = await dashboard.getClientes();
-            const raw = rCli?.data;
-            if (typeof raw === 'string' && raw.trimStart().startsWith('<')) {
-              listCli = [];
-            } else {
-              listCli = Array.isArray(raw) ? raw : raw?.data || raw?.clientes || [];
-            }
-          } catch {
-            listCli = [];
-          }
+            const json = await fetchJsonSeguro(url, headers);
+            listCli = extraerArreglo(json, ['data', 'clientes']);
+            if (listCli.length) break;
+          } catch {}
         }
-        if (!listCli.length) {
-          for (const ruta of ['/api/dashboard/clientes', '/api/clientes']) {
-            try {
-              const json = await fetchJsonSeguro(construirUrlApi(ruta), { headers });
-              listCli = Array.isArray(json) ? json : json?.data || json?.clientes || [];
-              if (listCli.length) break;
-            } catch {
-              // Probar siguiente ruta candidata
-            }
-          }
-        }
-        if (active && listCli.length) {
+      }
+      if (active) {
+        if (listCli.length) {
           const ordenados = [...listCli].sort((a, b) =>
             String(a.razon_social || a.nombre || '').localeCompare(
               String(b.razon_social || b.nombre || ''),
@@ -271,50 +256,41 @@ function Dashboard() {
           );
           setClientesFiltro(ordenados);
           setErrorClientes(null);
-        } else if (active) {
-          setErrorClientes('La nube devolvió HTML o no respondió en JSON (revisa VITE_API_URL o el proxy /api).');
+        } else {
+          setErrorClientes('La nube devolvió HTML o no respondió en JSON (revisa VITE_API_URL o el rewrite /api).');
         }
-      } catch (err) {
-        if (active) setErrorClientes(err?.message || 'No se pudo cargar todos los clientes');
       }
 
+      let listProd = [];
       try {
-        let listProd = [];
-        if (typeof dashboard.getProductosConCosto === 'function') {
+        const rProd = await dashboard.getProductosConCosto();
+        listProd = extraerArreglo(rProd?.data, ['data', 'productos']);
+      } catch {
+        listProd = [];
+      }
+      if (!listProd.length) {
+        for (const url of construirCandidatosUrl([
+          '/api/dashboard/productos-costo',
+          '/api/productos',
+          '/api/inventario/productos'
+        ])) {
           try {
-            const rProd = await dashboard.getProductosConCosto();
-            const raw = rProd?.data;
-            if (typeof raw === 'string' && raw.trimStart().startsWith('<')) {
-              listProd = [];
-            } else {
-              listProd = Array.isArray(raw) ? raw : raw?.data || raw?.productos || [];
-            }
-          } catch {
-            listProd = [];
-          }
+            const json = await fetchJsonSeguro(url, headers);
+            listProd = extraerArreglo(json, ['data', 'productos']);
+            if (listProd.length) break;
+          } catch {}
         }
-        if (!listProd.length) {
-          for (const ruta of ['/api/dashboard/productos-costo', '/api/productos', '/api/inventario/productos']) {
-            try {
-              const json = await fetchJsonSeguro(construirUrlApi(ruta), { headers });
-              listProd = Array.isArray(json) ? json : json?.data || json?.productos || [];
-              if (listProd.length) break;
-            } catch {
-              // Probar siguiente ruta candidata
-            }
-          }
-        }
-        if (active && listProd.length) {
+      }
+      if (active) {
+        if (listProd.length) {
           const ordenados = [...listProd].sort((a, b) =>
             String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es')
           );
           setProductosFiltro(ordenados);
           setErrorProductos(null);
-        } else if (active) {
-          setErrorProductos('La nube devolvió HTML o no respondió en JSON (revisa VITE_API_URL o el proxy /api).');
+        } else {
+          setErrorProductos('La nube devolvió HTML o no respondió en JSON (revisa VITE_API_URL o el rewrite /api).');
         }
-      } catch (err) {
-        if (active) setErrorProductos(err?.message || 'No se pudo cargar todos los productos');
       }
     })();
     return () => {
@@ -511,14 +487,18 @@ function Dashboard() {
         const consultarPorParametros = async (paramsConsulta) => {
           if (typeof dashboard.getVentasPorCliente === 'function') {
             const res = await dashboard.getVentasPorCliente(paramsConsulta);
-            return Array.isArray(res.data) ? res.data : res.data?.data || [];
+            return extraerArreglo(res?.data, ['data']);
           }
           const qs = new URLSearchParams(paramsConsulta).toString();
           const token = localStorage.getItem('token') || '';
-          const json = await fetchJsonSeguro(construirUrlApi(`/api/dashboard/ventas-cliente?${qs}`), {
-            headers: token ? { Authorization: `Bearer ${token}` } : {}
-          });
-          return Array.isArray(json) ? json : json?.data || [];
+          const headers = token ? { Authorization: `Bearer ${token}` } : {};
+          for (const url of construirCandidatosUrl([`/api/dashboard/ventas-cliente?${qs}`])) {
+            try {
+              const json = await fetchJsonSeguro(url, headers);
+              return extraerArreglo(json, ['data']);
+            } catch {}
+          }
+          return [];
         };
 
         let filas = [];
@@ -562,10 +542,8 @@ function Dashboard() {
             : Array.isArray(r.ordenes_detalle)
               ? r.ordenes_detalle
               : [];
-
           const tieneProductosSeleccionados = !forzarTodasLasOrdenesCliente && filtrosProductosActivos;
           const productoConcatenado = String(r.producto || '').includes(' | ');
-
           if (tieneProductosSeleccionados && det.length > 0) {
             return det
               .map((d) => ({
@@ -580,11 +558,9 @@ function Dashboard() {
               }))
               .filter((item) => coincideProducto(item));
           }
-
           if (tieneProductosSeleccionados && productoConcatenado) {
             return coincideProducto(r) ? [r] : [];
           }
-
           return [r];
         });
 
@@ -599,7 +575,6 @@ function Dashboard() {
           const cliStr = cliNomNorm.toLowerCase();
           const idCliRow = r.id_cliente ?? r.cliente_id;
           const idCliNum = Number(idCliRow);
-
           const cantNum = Number(r.cantidad || 0);
           const monStr = String(r.moneda || 'PEN').toUpperCase();
 
@@ -610,8 +585,8 @@ function Dashboard() {
             const matchNom = cliNomNorm && filtrosClientesActivos.setNombres.has(cliNomNorm);
             const matchCompacto = cliCompacto && filtrosClientesActivos.setCompactos.has(cliCompacto);
             if (!matchId && !matchNom && !matchCompacto) return false;
-          } else if (!tieneMultiCli && qCli) {
-            if (!cliStr.includes(qCli)) return false;
+          } else if (!tieneMultiCli && qCli && !cliStr.includes(qCli)) {
+            return false;
           }
 
           if (!forzarTodasLasOrdenesCliente && filtrosProductosActivos) {
@@ -763,13 +738,11 @@ function Dashboard() {
     for (const r of filasConectadasCalendario) {
       const empresa = String(r.cliente || 'SIN CLIENTE').trim() || 'SIN CLIENTE';
       const unidad = formatearUnidad(r.unidad);
-
       if (!mapaEmpresas.has(empresa)) {
         mapaEmpresas.set(empresa, { empresa, registros: 0, unidades: new Map() });
       }
       const empObj = mapaEmpresas.get(empresa);
       empObj.registros += 1;
-
       const uObj = empObj.unidades.get(unidad) || { unidad, cantidad: 0, totalPEN: 0, totalUSD: 0 };
       uObj.cantidad += Number(r.cantidad) || 0;
       if (r.moneda === 'USD') uObj.totalUSD += Number(r.total) || 0;
@@ -793,7 +766,6 @@ function Dashboard() {
       const producto = String(r.producto || 'Sin nombre').trim();
       const unidad = formatearUnidad(r.unidad);
       const clave = `${empresa}__${codigo}__${producto}__${unidad}`;
-
       const cur = mapa.get(clave) || {
         empresa,
         codigo,
@@ -899,7 +871,6 @@ function Dashboard() {
         detalleOrdenes: filasConectadasCalendario
       });
     } catch (err) {
-      console.error('EXPORT_ERR:', err?.stack || err);
       setError(err?.message || 'Error al exportar Excel de filtro');
     } finally {
       setExportandoFiltro(false);
@@ -930,7 +901,6 @@ function Dashboard() {
         detalleOrdenes: filasConectadasCalendario
       });
     } catch (err) {
-      console.error('EXPORT_ERR:', err?.stack || err);
       setError(err?.message || 'Error al exportar informe detallado');
     } finally {
       setExportandoFiltro(false);
@@ -942,14 +912,12 @@ function Dashboard() {
     const actual = new Date();
     let inicio = new Date();
     const fin = new Date();
-
     if (periodo === 'hoy') inicio = actual;
     else if (periodo === 'mes') inicio = new Date(actual.getFullYear(), actual.getMonth(), 1);
     else if (periodo === '30dias') {
       inicio = new Date();
       inicio.setDate(actual.getDate() - 30);
     } else if (periodo === 'anio') inicio = new Date(actual.getFullYear(), 0, 1);
-
     const fInicio = inicio.toISOString().split('T')[0];
     const fFin = fin.toISOString().split('T')[0];
     setFechas({ inicio: fInicio, fin: fFin });
@@ -1059,27 +1027,17 @@ function Dashboard() {
         </div>
         <div className="custom-date-picker">
           <Calendar size={14} className="text-muted" />
-          <input
-            type="date"
-            className="date-input"
-            value={fechas.inicio}
-            onChange={(e) => {
-              const next = { ...fechas, inicio: e.target.value };
-              setFechas(next);
-              setFechasFiltro(next);
-            }}
-          />
+          <input type="date" className="date-input" value={fechas.inicio} onChange={(e) => {
+            const next = { ...fechas, inicio: e.target.value };
+            setFechas(next);
+            setFechasFiltro(next);
+          }} />
           <span className="text-muted">al</span>
-          <input
-            type="date"
-            className="date-input"
-            value={fechas.fin}
-            onChange={(e) => {
-              const next = { ...fechas, fin: e.target.value };
-              setFechas(next);
-              setFechasFiltro(next);
-            }}
-          />
+          <input type="date" className="date-input" value={fechas.fin} onChange={(e) => {
+            const next = { ...fechas, fin: e.target.value };
+            setFechas(next);
+            setFechasFiltro(next);
+          }} />
           <button type="button" onClick={manejarAplicarCustom} className="btn btn-primary btn-sm ml-2">Aplicar</button>
         </div>
       </div>
@@ -1138,475 +1096,137 @@ function Dashboard() {
               </div>
             )}
 
-            <div
-              className="filtro-avanzado-panel"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '12px',
-                padding: '14px',
-                borderRadius: '8px',
-                border: '1px solid rgba(255,255,255,0.14)',
-                background: 'rgba(255,255,255,0.02)',
-                marginBottom: '14px'
-              }}
-            >
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
-                <input
-                  type="text"
-                  className="date-input"
-                  style={{ width: '210px' }}
-                  placeholder="Buscar cliente..."
-                  value={busquedaCliente}
-                  onChange={(e) => setBusquedaCliente(e.target.value)}
-                />
-                <input
-                  type="text"
-                  className="date-input"
-                  style={{ width: '240px' }}
-                  placeholder="Buscar producto o código..."
-                  value={busquedaProducto}
-                  onChange={(e) => setBusquedaProducto(e.target.value)}
-                />
-                <select
-                  className="date-input"
-                  value={agrupacionEfectiva}
-                  onChange={(e) => setAgrupacionFiltro(e.target.value)}
-                >
-                  <option value="orden">Por orden de venta</option>
-                  <option value="producto">Por producto</option>
-                </select>
-                <select
-                  className="date-input"
-                  value={monedaFiltro}
-                  onChange={(e) => setMonedaFiltro(e.target.value)}
-                >
-                  <option value="TODAS">PEN y USD</option>
-                  <option value="PEN">Solo PEN</option>
-                  <option value="USD">Solo USD</option>
-                </select>
-                <input
-                  type="number"
-                  className="date-input"
-                  style={{ width: '100px' }}
-                  placeholder="Cant. mín"
-                  value={cantMinFiltro}
-                  onChange={(e) => setCantMinFiltro(e.target.value)}
-                />
-                <input
-                  type="number"
-                  className="date-input"
-                  style={{ width: '100px' }}
-                  placeholder="Cant. máx"
-                  value={cantMaxFiltro}
-                  onChange={(e) => setCantMaxFiltro(e.target.value)}
-                />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', marginBottom: '12px' }}>
+              <input type="text" className="date-input" style={{ width: '210px' }} placeholder="Buscar cliente..." value={busquedaCliente} onChange={(e) => setBusquedaCliente(e.target.value)} />
+              <input type="text" className="date-input" style={{ width: '240px' }} placeholder="Buscar producto o código..." value={busquedaProducto} onChange={(e) => setBusquedaProducto(e.target.value)} />
+              <select className="date-input" value={agrupacionEfectiva} onChange={(e) => setAgrupacionFiltro(e.target.value)}>
+                <option value="orden">Por orden de venta</option>
+                <option value="producto">Por producto</option>
+              </select>
+              <select className="date-input" value={monedaFiltro} onChange={(e) => setMonedaFiltro(e.target.value)}>
+                <option value="TODAS">PEN y USD</option>
+                <option value="PEN">Solo PEN</option>
+                <option value="USD">Solo USD</option>
+              </select>
+              <input type="number" className="date-input" style={{ width: '100px' }} placeholder="Cant. mín" value={cantMinFiltro} onChange={(e) => setCantMinFiltro(e.target.value)} />
+              <input type="number" className="date-input" style={{ width: '100px' }} placeholder="Cant. máx" value={cantMaxFiltro} onChange={(e) => setCantMaxFiltro(e.target.value)} />
 
-                <div ref={calendarioRef} className="custom-date-picker" style={{ position: 'relative' }}>
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    onClick={() => {
-                      const base = new Date(`${fechasFiltro.inicio || hoyStr}T00:00:00`);
-                      setMesCalendario({ year: base.getFullYear(), month: base.getMonth() });
-                      setCalendarioAbierto((prev) => !prev);
-                    }}
-                  >
-                    <Calendar size={14} /> Calendario
-                  </button>
-                  <input
-                    type="date"
-                    className="date-input"
-                    value={fechasFiltro.inicio}
-                    onChange={(e) => actualizarFechasFiltro({ ...fechasFiltro, inicio: e.target.value })}
-                  />
-                  <span className="text-muted">al</span>
-                  <input
-                    type="date"
-                    className="date-input"
-                    value={fechasFiltro.fin}
-                    onChange={(e) => actualizarFechasFiltro({ ...fechasFiltro, fin: e.target.value })}
-                  />
+              <div ref={calendarioRef} className="custom-date-picker" style={{ position: 'relative' }}>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => {
+                  const base = new Date(`${fechasFiltro.inicio || hoyStr}T00:00:00`);
+                  setMesCalendario({ year: base.getFullYear(), month: base.getMonth() });
+                  setCalendarioAbierto((prev) => !prev);
+                }}>
+                  <Calendar size={14} /> Calendario
+                </button>
+                <input type="date" className="date-input" value={fechasFiltro.inicio} onChange={(e) => actualizarFechasFiltro({ ...fechasFiltro, inicio: e.target.value })} />
+                <span className="text-muted">al</span>
+                <input type="date" className="date-input" value={fechasFiltro.fin} onChange={(e) => actualizarFechasFiltro({ ...fechasFiltro, fin: e.target.value })} />
 
-                  {calendarioAbierto && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: 'calc(100% + 6px)',
-                        right: 0,
-                        zIndex: 40,
-                        width: '300px',
-                        padding: '12px',
-                        borderRadius: '8px',
-                        border: '1px solid rgba(255,255,255,0.2)',
-                        background: '#16181d',
-                        boxShadow: '0 10px 28px rgba(0,0,0,0.55)'
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-sm"
-                          style={{ padding: '2px 6px' }}
-                          onClick={() =>
-                            setMesCalendario((prev) =>
-                              prev.month === 0 ? { year: prev.year - 1, month: 11 } : { year: prev.year, month: prev.month - 1 }
-                            )
-                          }
-                        >
-                          <ChevronLeft size={14} />
-                        </button>
-                        <strong style={{ fontSize: '13px', textTransform: 'capitalize' }}>{nombreMesCalendario}</strong>
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-sm"
-                          style={{ padding: '2px 6px' }}
-                          onClick={() =>
-                            setMesCalendario((prev) =>
-                              prev.month === 11 ? { year: prev.year + 1, month: 0 } : { year: prev.year, month: prev.month + 1 }
-                            )
-                          }
-                        >
-                          <ChevronRight size={14} />
-                        </button>
-                      </div>
-                      <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${modoSeleccionFecha === 'inicio' ? 'btn-primary' : 'btn-outline'}`}
-                          style={{ flex: 1, fontSize: '11px', padding: '3px 6px' }}
-                          onClick={() => setModoSeleccionFecha('inicio')}
-                        >
-                          Desde: {fechasFiltro.inicio}
-                        </button>
-                        <button
-                          type="button"
-                          className={`btn btn-sm ${modoSeleccionFecha === 'fin' ? 'btn-primary' : 'btn-outline'}`}
-                          style={{ flex: 1, fontSize: '11px', padding: '3px 6px' }}
-                          onClick={() => setModoSeleccionFecha('fin')}
-                        >
-                          Hasta: {fechasFiltro.fin}
-                        </button>
-                      </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '3px', textAlign: 'center', fontSize: '11px' }}>
-                        {['D', 'L', 'M', 'M', 'J', 'V', 'S'].map((d, idx) => (
-                          <div key={idx} className="text-muted" style={{ padding: '2px 0', fontWeight: 700 }}>{d}</div>
-                        ))}
-                        {diasCalendario.map((iso, idx) => {
-                          if (!iso) return <div key={`empty-${idx}`} />;
-                          const enRango = fechasFiltro.inicio && fechasFiltro.fin && iso >= fechasFiltro.inicio && iso <= fechasFiltro.fin;
-                          const esExtremo = iso === fechasFiltro.inicio || iso === fechasFiltro.fin;
-                          const tieneDato = fechasConDatosSet.has(iso);
-                          return (
-                            <button
-                              key={iso}
-                              type="button"
-                              onClick={() => {
-                                const next = { ...fechasFiltro };
-                                if (modoSeleccionFecha === 'inicio') {
-                                  next.inicio = iso;
-                                  if (next.fin && iso > next.fin) next.fin = iso;
-                                  setModoSeleccionFecha('fin');
-                                } else {
-                                  next.fin = iso;
-                                  if (next.inicio && iso < next.inicio) next.inicio = iso;
-                                  setModoSeleccionFecha('inicio');
-                                }
-                                actualizarFechasFiltro(next);
-                              }}
-                              style={{
-                                padding: '5px 0',
-                                borderRadius: '4px',
-                                border: tieneDato ? '1px solid rgba(245, 184, 46, 0.65)' : '1px solid transparent',
-                                background: esExtremo ? 'var(--accent)' : enRango ? 'rgba(245, 184, 46, 0.2)' : 'transparent',
-                                color: esExtremo ? '#000' : 'inherit',
-                                fontWeight: esExtremo || tieneDato ? 700 : 400,
-                                cursor: 'pointer'
-                              }}
-                            >
-                              {Number(iso.slice(-2))}
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '6px', marginTop: '8px' }}>
-                        <button
-                          type="button"
-                          className="btn btn-outline btn-sm"
-                          style={{ fontSize: '11px', padding: '3px 8px' }}
-                          onClick={() => actualizarFechasFiltro({ inicio: inicioMesStr, fin: hoyStr })}
-                        >
-                          Este mes
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-primary btn-sm"
-                          style={{ fontSize: '11px', padding: '3px 10px' }}
-                          onClick={() => {
-                            setCalendarioAbierto(false);
-                            consultarReporteCombinado(fechasFiltro);
-                          }}
-                        >
-                          Aplicar al reporte
-                        </button>
-                      </div>
+                {calendarioAbierto && (
+                  <div style={{ position: 'absolute', top: 'calc(100% + 6px)', right: 0, zIndex: 40, width: '300px', padding: '12px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.2)', background: '#16181d' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                      <button type="button" className="btn btn-outline btn-sm" style={{ padding: '2px 6px' }} onClick={() => setMesCalendario((prev) => (prev.month === 0 ? { year: prev.year - 1, month: 11 } : { year: prev.year, month: prev.month - 1 }))}><ChevronLeft size={14} /></button>
+                      <strong style={{ fontSize: '13px', textTransform: 'capitalize' }}>{nombreMesCalendario}</strong>
+                      <button type="button" className="btn btn-outline btn-sm" style={{ padding: '2px 6px' }} onClick={() => setMesCalendario((prev) => (prev.month === 11 ? { year: prev.year + 1, month: 0 } : { year: prev.year, month: prev.month + 1 }))}><ChevronRight size={14} /></button>
                     </div>
-                  )}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  onClick={() => consultarReporteCombinado(null, false)}
-                  className="btn btn-primary btn-sm"
-                  disabled={loadingFiltro}
-                >
-                  {loadingFiltro ? 'Filtrando...' : 'Aplicar filtro'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProductosSeleccionados([]);
-                    setBusquedaProducto('');
-                    setAgrupacionFiltro('orden');
-                    consultarReporteCombinado(null, true);
-                  }}
-                  className="btn btn-outline btn-sm"
-                  disabled={loadingFiltro || clientesSeleccionados.length === 0}
-                  title="Traer todas las órdenes de venta del cliente seleccionado sin filtrar producto"
-                >
-                  <ListChecks size={14} /> Todas las OVs del cliente
-                </button>
-                <button
-                  type="button"
-                  onClick={limpiarFiltrosAvanzados}
-                  className="btn btn-outline btn-sm"
-                  disabled={loadingFiltro}
-                >
-                  Limpiar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportarFiltroExcel}
-                  className="btn btn-outline btn-sm"
-                  disabled={exportandoFiltro || filasConectadasCalendario.length === 0}
-                >
-                  {exportandoFiltro ? 'Generando...' : 'Excel Filtro'}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExportarInformeDetallado}
-                  className="btn btn-primary btn-sm"
-                  disabled={exportandoFiltro || filasConectadasCalendario.length === 0}
-                >
-                  {exportandoFiltro ? 'Generando...' : 'Excel Informe Detallado'}
-                </button>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '12px' }}>
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(255,255,255,0.14)',
-                    background: 'rgba(255,255,255,0.02)'
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <strong style={{ fontSize: '12px' }}>
-                      Clientes seleccionados ({clientesSeleccionadosDetalle.length})
-                    </strong>
-                    {clientesSeleccionadosDetalle.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        style={{ padding: '2px 8px', fontSize: '11px' }}
-                        onClick={() => setClientesSeleccionados([])}
-                      >
-                        Quitar todos
-                      </button>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', maxHeight: '110px', overflowY: 'auto' }}>
-                    {clientesSeleccionadosDetalle.length > 0 ? (
-                      clientesSeleccionadosDetalle.map((c) => (
-                        <span
-                          key={c.id}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            padding: '5px 10px',
-                            borderRadius: '6px',
-                            background: 'var(--accent)',
-                            color: '#000',
-                            fontSize: '12px',
-                            fontWeight: 600
-                          }}
-                        >
-                          {c.nombre}
-                          <button
-                            type="button"
-                            onClick={() => toggleClienteSeleccionado(c.id)}
-                            style={{ background: 'transparent', border: 'none', color: '#000', cursor: 'pointer', display: 'inline-flex' }}
-                            title="Quitar cliente"
-                          >
-                            <X size={13} />
-                          </button>
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-muted" style={{ fontSize: '12px' }}>
-                        Ninguno seleccionado (se consultan todos los clientes).
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <div
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    border: '1px solid rgba(255,255,255,0.14)',
-                    background: 'rgba(255,255,255,0.02)'
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <strong style={{ fontSize: '12px' }}>
-                      Productos seleccionados ({productosSeleccionadosDetalle.length})
-                    </strong>
-                    {productosSeleccionadosDetalle.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        style={{ padding: '2px 8px', fontSize: '11px' }}
-                        onClick={() => setProductosSeleccionados([])}
-                      >
-                        Quitar todos
-                      </button>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', maxHeight: '110px', overflowY: 'auto' }}>
-                    {productosSeleccionadosDetalle.length > 0 ? (
-                      productosSeleccionadosDetalle.map((p) => (
-                        <span
-                          key={p.id}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '6px',
-                            padding: '5px 10px',
-                            borderRadius: '6px',
-                            background: 'var(--accent)',
-                            color: '#000',
-                            fontSize: '12px',
-                            fontWeight: 600
-                          }}
-                        >
-                          <span>{p.codigo ? `${p.codigo} · ${p.nombre}` : p.nombre}</span>
-                          <button
-                            type="button"
-                            onClick={() => toggleProductoSeleccionado(p.id)}
-                            style={{ background: 'transparent', border: 'none', color: '#000', cursor: 'pointer', display: 'inline-flex' }}
-                            title="Quitar producto"
-                          >
-                            <X size={13} />
-                          </button>
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-muted" style={{ fontSize: '12px' }}>
-                        Sin filtro de producto: se muestran todas las órdenes de venta del cliente.
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-                  gap: '12px',
-                  paddingTop: '8px',
-                  borderTop: '1px solid rgba(255,255,255,0.1)'
-                }}
-              >
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', marginBottom: '6px' }}>
-                    <strong>Catálogo clientes ({clientesDesglose.length})</strong>
-                    {busquedaCliente.trim() && (
-                      <button type="button" className="btn btn-outline btn-sm" style={{ padding: '1px 6px', fontSize: '11px' }} onClick={() => setBusquedaCliente('')}>
-                        Ver todos
-                      </button>
-                    )}
-                  </div>
-                  <div style={{ maxHeight: '165px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    {clientesDesglose.map((c) => {
-                      const activo = clientesSeleccionados.includes(String(c.id));
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => toggleClienteSeleccionado(c.id)}
-                          style={{
-                            textAlign: 'left',
-                            fontSize: '12px',
-                            padding: '5px 8px',
-                            borderRadius: '5px',
-                            border: '1px solid rgba(255,255,255,0.12)',
-                            background: activo ? 'var(--accent)' : 'rgba(255,255,255,0.03)',
-                            color: activo ? '#000' : 'inherit',
+                    <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
+                      <button type="button" className={`btn btn-sm ${modoSeleccionFecha === 'inicio' ? 'btn-primary' : 'btn-outline'}`} style={{ flex: 1, fontSize: '11px', padding: '3px 6px' }} onClick={() => setModoSeleccionFecha('inicio')}>Desde: {fechasFiltro.inicio}</button>
+                      <button type="button" className={`btn btn-sm ${modoSeleccionFecha === 'fin' ? 'btn-primary' : 'btn-outline'}`} style={{ flex: 1, fontSize: '11px', padding: '3px 6px' }} onClick={() => setModoSeleccionFecha('fin')}>Hasta: {fechasFiltro.fin}</button>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '3px', textAlign: 'center', fontSize: '11px' }}>
+                      {diasCalendario.map((iso, idx) => {
+                        if (!iso) return <div key={`empty-${idx}`} />;
+                        const enRango = fechasFiltro.inicio && fechasFiltro.fin && iso >= fechasFiltro.inicio && iso <= fechasFiltro.fin;
+                        const esExtremo = iso === fechasFiltro.inicio || iso === fechasFiltro.fin;
+                        const tieneDato = fechasConDatosSet.has(iso);
+                        return (
+                          <button key={iso} type="button" onClick={() => {
+                            const next = { ...fechasFiltro };
+                            if (modoSeleccionFecha === 'inicio') {
+                              next.inicio = iso;
+                              if (next.fin && iso > next.fin) next.fin = iso;
+                              setModoSeleccionFecha('fin');
+                            } else {
+                              next.fin = iso;
+                              if (next.inicio && iso < next.inicio) next.inicio = iso;
+                              setModoSeleccionFecha('inicio');
+                            }
+                            actualizarFechasFiltro(next);
+                          }} style={{
+                            padding: '5px 0',
+                            borderRadius: '4px',
+                            border: tieneDato ? '1px solid rgba(245, 184, 46, 0.65)' : '1px solid transparent',
+                            background: esExtremo ? 'var(--accent)' : enRango ? 'rgba(245, 184, 46, 0.2)' : 'transparent',
+                            color: esExtremo ? '#000' : 'inherit',
                             cursor: 'pointer'
-                          }}
-                        >
-                          <div>{activo ? `✓ ${c.nombre}` : c.nombre}</div>
-                          {c.sub && <div style={{ fontSize: '10px', opacity: 0.75 }}>{c.sub}</div>}
-                        </button>
-                      );
-                    })}
+                          }}>
+                            {Number(iso.slice(-2))}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
+              </div>
+            </div>
 
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', marginBottom: '6px' }}>
-                    <strong>Catálogo productos ({productosDesglose.length})</strong>
-                    {busquedaProducto.trim() && (
-                      <button type="button" className="btn btn-outline btn-sm" style={{ padding: '1px 6px', fontSize: '11px' }} onClick={() => setBusquedaProducto('')}>
-                        Ver todos
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
+              <button type="button" onClick={() => consultarReporteCombinado(null, false)} className="btn btn-primary btn-sm" disabled={loadingFiltro}>
+                {loadingFiltro ? 'Filtrando...' : 'Aplicar filtro'}
+              </button>
+              <button type="button" onClick={() => {
+                setProductosSeleccionados([]);
+                setBusquedaProducto('');
+                setAgrupacionFiltro('orden');
+                consultarReporteCombinado(null, true);
+              }} className="btn btn-outline btn-sm" disabled={loadingFiltro || clientesSeleccionados.length === 0}>
+                <ListChecks size={14} /> Todas las OVs del cliente
+              </button>
+              <button type="button" onClick={limpiarFiltrosAvanzados} className="btn btn-outline btn-sm" disabled={loadingFiltro}>Limpiar</button>
+              <button type="button" onClick={handleExportarFiltroExcel} className="btn btn-outline btn-sm" disabled={exportandoFiltro || filasConectadasCalendario.length === 0}>
+                {exportandoFiltro ? 'Generando...' : 'Excel Filtro'}
+              </button>
+              <button type="button" onClick={handleExportarInformeDetallado} className="btn btn-primary btn-sm" disabled={exportandoFiltro || filasConectadasCalendario.length === 0}>
+                {exportandoFiltro ? 'Generando...' : 'Excel Informe Detallado'}
+              </button>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px', marginBottom: '14px' }}>
+              <div>
+                <strong style={{ fontSize: '12px' }}>Clientes ({clientesDesglose.length})</strong>
+                <div style={{ maxHeight: '150px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '6px' }}>
+                  {clientesDesglose.map((c) => {
+                    const activo = clientesSeleccionados.includes(String(c.id));
+                    return (
+                      <button key={c.id} type="button" onClick={() => toggleClienteSeleccionado(c.id)} style={{
+                        textAlign: 'left', fontSize: '12px', padding: '5px 8px', borderRadius: '5px',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        background: activo ? 'var(--accent)' : 'rgba(255,255,255,0.03)',
+                        color: activo ? '#000' : 'inherit', cursor: 'pointer'
+                      }}>
+                        {activo ? `✓ ${c.nombre}` : c.nombre}
                       </button>
-                    )}
-                  </div>
-                  <div style={{ maxHeight: '165px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                    {productosDesglose.map((p) => {
-                      const activo = productosSeleccionados.includes(String(p.id));
-                      return (
-                        <button
-                          key={p.id}
-                          type="button"
-                          onClick={() => toggleProductoSeleccionado(p.id)}
-                          style={{
-                            textAlign: 'left',
-                            fontSize: '12px',
-                            padding: '5px 8px',
-                            borderRadius: '5px',
-                            border: '1px solid rgba(255,255,255,0.12)',
-                            background: activo ? 'var(--accent)' : 'rgba(255,255,255,0.03)',
-                            color: activo ? '#000' : 'inherit',
-                            cursor: 'pointer'
-                          }}
-                        >
-                          <div>{activo ? `✓ ${p.nombre}` : p.nombre}</div>
-                          {p.codigo && (
-                            <div style={{ fontSize: '10px', opacity: 0.75 }}>
-                              {p.codigo}{p.unidadMedida ? ` · ${formatearUnidad(p.unidadMedida)}` : ''}
-                            </div>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
+                    );
+                  })}
+                </div>
+              </div>
+              <div>
+                <strong style={{ fontSize: '12px' }}>Productos ({productosDesglose.length})</strong>
+                <div style={{ maxHeight: '150px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '6px' }}>
+                  {productosDesglose.map((p) => {
+                    const activo = productosSeleccionados.includes(String(p.id));
+                    return (
+                      <button key={p.id} type="button" onClick={() => toggleProductoSeleccionado(p.id)} style={{
+                        textAlign: 'left', fontSize: '12px', padding: '5px 8px', borderRadius: '5px',
+                        border: '1px solid rgba(255,255,255,0.12)',
+                        background: activo ? 'var(--accent)' : 'rgba(255,255,255,0.03)',
+                        color: activo ? '#000' : 'inherit', cursor: 'pointer'
+                      }}>
+                        {activo ? `✓ ${p.nombre}` : p.nombre}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -1646,46 +1266,30 @@ function Dashboard() {
                           const tieneDetalle = Array.isArray(r.detalleOrdenes) && r.detalleOrdenes.length > 0;
                           return (
                             <React.Fragment key={rowKey}>
-                              <tr
-                                onClick={() => {
-                                  if (!tieneDetalle) return;
-                                  setFilasExpandidas((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }));
-                                }}
-                                style={{ cursor: tieneDetalle ? 'pointer' : 'default' }}
-                              >
+                              <tr onClick={() => tieneDetalle && setFilasExpandidas((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }))}>
                                 {esModoOrden ? (
                                   <>
                                     <td style={estiloColPrincipal}>{r.nroOrden || '—'}</td>
                                     <td>{String(r.fecha || '').slice(0, 10) || '—'}</td>
                                     <td>{r.cliente}</td>
-                                    <td>
-                                      <div className="rank-name">{r.producto}</div>
-                                      {r.codigo && <div className="rank-sub">{r.codigo}</div>}
-                                    </td>
+                                    <td><div className="rank-name">{r.producto}</div>{r.codigo && <div className="rank-sub">{r.codigo}</div>}</td>
                                   </>
                                 ) : (
                                   <>
                                     <td style={estiloColPrincipal}>{r.cliente}</td>
-                                    <td>
-                                      <div className="rank-name">{r.producto}</div>
-                                      {r.codigo && <div className="rank-sub">{r.codigo}</div>}
-                                    </td>
+                                    <td><div className="rank-name">{r.producto}</div>{r.codigo && <div className="rank-sub">{r.codigo}</div>}</td>
                                   </>
                                 )}
                                 <td className="text-right font-bold">{Number(r.cantidad || 0).toLocaleString('es-PE')}</td>
                                 <td>{r.unidad}</td>
                                 <td>{r.estado_despacho || 'Pendiente'}</td>
-                                <td className="text-right">
-                                  {r.moneda === 'USD' ? formatearUSD(r.total) : formatearPEN(r.total)}
-                                </td>
+                                <td className="text-right">{r.moneda === 'USD' ? formatearUSD(r.total) : formatearPEN(r.total)}</td>
                               </tr>
                               {expandida && tieneDetalle && (
                                 <tr>
-                                  <td colSpan={colSpanTotal} style={{ background: 'rgba(255,255,255,0.03)', fontSize: '12px' }}>
+                                  <td colSpan={colSpanTotal}>
                                     {r.detalleOrdenes.map((d, di) => (
-                                      <div key={di}>
-                                        {d.nro_orden || d.fecha} · {d.producto} · Cant: {d.cantidad}
-                                      </div>
+                                      <div key={di}>{d.nro_orden || d.fecha} · {d.producto} · Cant: {d.cantidad}</div>
                                     ))}
                                   </td>
                                 </tr>
@@ -1693,61 +1297,30 @@ function Dashboard() {
                             </React.Fragment>
                           );
                         })}
-
                         {grupo.totalesUnidad.map((t) => (
-                          <tr
-                            key={`sub-${grupo.empresa}-${t.unidad}`}
-                            style={{
-                              fontWeight: 700,
-                              background: 'rgba(245, 184, 46, 0.08)',
-                              borderTop: '1px solid rgba(255,255,255,0.16)'
-                            }}
-                          >
-                            <td colSpan={colSpanSubtotal} className="text-right">
-                              TOTAL {grupo.empresa} ({t.unidad})
-                            </td>
+                          <tr key={`sub-${grupo.empresa}-${t.unidad}`} style={{ fontWeight: 700, background: 'rgba(245, 184, 46, 0.08)' }}>
+                            <td colSpan={colSpanSubtotal} className="text-right">TOTAL {grupo.empresa} ({t.unidad})</td>
                             <td className="text-right">{t.cantidad.toLocaleString('es-PE')}</td>
                             <td>{t.unidad}</td>
                             <td className="text-right">—</td>
                             <td className="text-right">
-                              {t.totalPEN > 0 && t.totalUSD > 0
-                                ? `${formatearPEN(t.totalPEN)} / ${formatearUSD(t.totalUSD)}`
-                                : t.totalUSD > 0
-                                  ? formatearUSD(t.totalUSD)
-                                  : formatearPEN(t.totalPEN)}
+                              {t.totalPEN > 0 && t.totalUSD > 0 ? `${formatearPEN(t.totalPEN)} / ${formatearUSD(t.totalUSD)}` : t.totalUSD > 0 ? formatearUSD(t.totalUSD) : formatearPEN(t.totalPEN)}
                             </td>
                           </tr>
                         ))}
                       </React.Fragment>
                     ))}
-
-                    {totalesPorUnidad.map((t) => {
-                      const unidadLabel = formatearUnidad(t.unidad);
-                      return (
-                        <tr
-                          key={`total-general-${t.unidad}`}
-                          style={{
-                            fontWeight: 700,
-                            background: 'rgba(255,255,255,0.06)',
-                            borderTop: '2px solid rgba(255,255,255,0.28)'
-                          }}
-                        >
-                          <td colSpan={colSpanSubtotal} className="text-right">
-                            TOTAL GENERAL ({unidadLabel})
-                          </td>
-                          <td className="text-right">{t.cantidad.toLocaleString('es-PE')}</td>
-                          <td>{unidadLabel}</td>
-                          <td className="text-right">—</td>
-                          <td className="text-right">
-                            {t.totalPEN > 0 && t.totalUSD > 0
-                              ? `${formatearPEN(t.totalPEN)} / ${formatearUSD(t.totalUSD)}`
-                              : t.totalUSD > 0
-                                ? formatearUSD(t.totalUSD)
-                                : formatearPEN(t.totalPEN)}
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {totalesPorUnidad.map((t) => (
+                      <tr key={`total-general-${t.unidad}`} style={{ fontWeight: 700, background: 'rgba(255,255,255,0.06)' }}>
+                        <td colSpan={colSpanSubtotal} className="text-right">TOTAL GENERAL ({formatearUnidad(t.unidad)})</td>
+                        <td className="text-right">{t.cantidad.toLocaleString('es-PE')}</td>
+                        <td>{formatearUnidad(t.unidad)}</td>
+                        <td className="text-right">—</td>
+                        <td className="text-right">
+                          {t.totalPEN > 0 && t.totalUSD > 0 ? `${formatearPEN(t.totalPEN)} / ${formatearUSD(t.totalUSD)}` : t.totalUSD > 0 ? formatearUSD(t.totalUSD) : formatearPEN(t.totalPEN)}
+                        </td>
+                      </tr>
+                    ))}
                   </>
                 ) : (
                   <tr>
@@ -1763,19 +1336,8 @@ function Dashboard() {
               <div style={{ marginTop: '18px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '8px' }}>
                   {resumenPorEmpresa.map((emp) => (
-                    <div
-                      key={emp.empresa}
-                      style={{
-                        padding: '10px 12px',
-                        borderRadius: '6px',
-                        border: '1px solid rgba(255,255,255,0.14)',
-                        background: 'rgba(255,255,255,0.02)',
-                        fontSize: '12px'
-                      }}
-                    >
-                      <div style={{ fontWeight: 700, marginBottom: '4px' }}>
-                        {emp.empresa} ({emp.registros} filas)
-                      </div>
+                    <div key={emp.empresa} style={{ padding: '10px 12px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.14)', fontSize: '12px' }}>
+                      <div style={{ fontWeight: 700, marginBottom: '4px' }}>{emp.empresa} ({emp.registros} filas)</div>
                       {emp.unidades.map((u) => (
                         <div key={u.unidad}>
                           <strong>{u.unidad}:</strong> {u.cantidad.toLocaleString('es-PE')}
@@ -1786,41 +1348,32 @@ function Dashboard() {
                     </div>
                   ))}
                 </div>
-
-                <div>
-                  <h4 style={{ margin: '0 0 8px', fontSize: '13px' }}>
-                    Resumen detallado por empresa, producto y unidad
-                  </h4>
-                  <table className="table table-mobile">
-                    <thead>
-                      <tr>
-                        <th>Cliente</th>
-                        <th>Producto</th>
-                        <th className="text-right">Filas</th>
-                        <th className="text-right">Cantidad</th>
-                        <th>Unidad</th>
-                        <th className="text-right">Total PEN</th>
-                        <th className="text-right">Total USD</th>
+                <table className="table table-mobile">
+                  <thead>
+                    <tr>
+                      <th>Cliente</th>
+                      <th>Producto</th>
+                      <th className="text-right">Filas</th>
+                      <th className="text-right">Cantidad</th>
+                      <th>Unidad</th>
+                      <th className="text-right">Total PEN</th>
+                      <th className="text-right">Total USD</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {resumenDetalladoProductos.map((item) => (
+                      <tr key={`${item.empresa}-${item.codigo}-${item.unidad}`}>
+                        <td>{item.empresa}</td>
+                        <td><div className="rank-name">{item.producto}</div><div className="rank-sub">{item.codigo}</div></td>
+                        <td className="text-right">{item.ordenes}</td>
+                        <td className="text-right font-bold">{item.cantidad.toLocaleString('es-PE')}</td>
+                        <td>{item.unidad}</td>
+                        <td className="text-right">{item.totalPEN > 0 ? formatearPEN(item.totalPEN) : '—'}</td>
+                        <td className="text-right">{item.totalUSD > 0 ? formatearUSD(item.totalUSD) : '—'}</td>
                       </tr>
-                    </thead>
-                    <tbody>
-                      {resumenDetalladoProductos.map((item) => (
-                        <tr key={`${item.empresa}-${item.codigo}-${item.unidad}`}>
-                          <td>{item.empresa}</td>
-                          <td>
-                            <div className="rank-name">{item.producto}</div>
-                            <div className="rank-sub">{item.codigo}</div>
-                          </td>
-                          <td className="text-right">{item.ordenes}</td>
-                          <td className="text-right font-bold">{item.cantidad.toLocaleString('es-PE')}</td>
-                          <td>{item.unidad}</td>
-                          <td className="text-right">{item.totalPEN > 0 ? formatearPEN(item.totalPEN) : '—'}</td>
-                          <td className="text-right">{item.totalUSD > 0 ? formatearUSD(item.totalUSD) : '—'}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
@@ -1829,26 +1382,16 @@ function Dashboard() {
 
       <div className="analytics-grid" style={{ marginTop: '20px' }}>
         <div className="analytics-card">
-          <div className="card-header">
-            <h3 className="card-title"><BarChart3 size={18} className="mr-2" />Top 10 Productos</h3>
-          </div>
+          <div className="card-header"><h3 className="card-title"><BarChart3 size={18} className="mr-2" />Top 10 Productos</h3></div>
           <div className="card-body">
             <table className="table table-mobile">
               <thead>
-                <tr>
-                  <th>Producto</th>
-                  <th className="text-right">Cant.</th>
-                  <th className="text-right">Total PEN</th>
-                  <th className="text-right">Total USD</th>
-                </tr>
+                <tr><th>Producto</th><th className="text-right">Cant.</th><th className="text-right">Total PEN</th><th className="text-right">Total USD</th></tr>
               </thead>
               <tbody>
                 {(resumen?.top_productos || []).map((p) => (
                   <tr key={p.id_producto || p.codigo}>
-                    <td>
-                      <div className="rank-name">{p.nombre}</div>
-                      <div className="rank-sub">{p.codigo}</div>
-                    </td>
+                    <td><div className="rank-name">{p.nombre}</div><div className="rank-sub">{p.codigo}</div></td>
                     <td className="text-right">{Number(p.total_cantidad || 0).toLocaleString('es-PE')}</td>
                     <td className="text-right">{formatearPEN(p.valor_pen)}</td>
                     <td className="text-right">{formatearUSD(p.valor_usd)}</td>
@@ -1860,18 +1403,11 @@ function Dashboard() {
         </div>
 
         <div className="analytics-card">
-          <div className="card-header">
-            <h3 className="card-title"><UserCheck size={18} className="mr-2" />Top 10 Clientes</h3>
-          </div>
+          <div className="card-header"><h3 className="card-title"><UserCheck size={18} className="mr-2" />Top 10 Clientes</h3></div>
           <div className="card-body">
             <table className="table table-mobile">
               <thead>
-                <tr>
-                  <th>Cliente</th>
-                  <th className="text-right">Órd.</th>
-                  <th className="text-right">Monto PEN</th>
-                  <th className="text-right">Monto USD</th>
-                </tr>
+                <tr><th>Cliente</th><th className="text-right">Órd.</th><th className="text-right">Monto PEN</th><th className="text-right">Monto USD</th></tr>
               </thead>
               <tbody>
                 {(resumen?.top_clientes || []).map((c) => (
@@ -1889,21 +1425,14 @@ function Dashboard() {
       </div>
 
       <div className="analytics-card" style={{ marginTop: '20px' }}>
-        <div className="card-header">
-          <h3 className="card-title"><Factory size={18} className="mr-2" />Top Producción Finalizada</h3>
-        </div>
+        <div className="card-header"><h3 className="card-title"><Factory size={18} className="mr-2" />Top Producción Finalizada</h3></div>
         <div className="card-body">
           {produccionFinalizada.length === 0 ? (
             <p className="text-muted text-center">No hay datos de producción finalizada en este periodo</p>
           ) : (
             <table className="table table-mobile">
               <thead>
-                <tr>
-                  <th>Producto</th>
-                  <th className="text-right">Órd. Finalizadas</th>
-                  <th className="text-right">Cant. Producida</th>
-                  <th>Desglose por Supervisor (Órdenes)</th>
-                </tr>
+                <tr><th>Producto</th><th className="text-right">Órd. Finalizadas</th><th className="text-right">Cant. Producida</th><th>Desglose por Supervisor (Órdenes)</th></tr>
               </thead>
               <tbody>
                 {produccionFinalizada.map((op, i) => (
@@ -1922,19 +1451,11 @@ function Dashboard() {
 
       <div className="analytics-grid" style={{ marginTop: '20px' }}>
         <div className="analytics-card">
-          <div className="card-header">
-            <h3 className="card-title"><Box size={18} className="mr-2" />Valorización de Almacén</h3>
-          </div>
+          <div className="card-header"><h3 className="card-title"><Box size={18} className="mr-2" />Valorización de Almacén</h3></div>
           <div className="card-body" style={{ height: 320 }}>
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
-                <Pie
-                  data={prepararDatosPieChart()}
-                  dataKey="value"
-                  nameKey="name"
-                  innerRadius={55}
-                  outerRadius={95}
-                >
+                <Pie data={prepararDatosPieChart()} dataKey="value" nameKey="name" innerRadius={55} outerRadius={95}>
                   {prepararDatosPieChart().map((entry, i) => (
                     <Cell key={entry.name || i} fill={entry.color} />
                   ))}
@@ -1947,9 +1468,7 @@ function Dashboard() {
         </div>
 
         <div className="analytics-card">
-          <div className="card-header">
-            <h3 className="card-title"><AlertTriangle size={18} className="mr-2" />Stock Crítico</h3>
-          </div>
+          <div className="card-header"><h3 className="card-title"><AlertTriangle size={18} className="mr-2" />Stock Crítico</h3></div>
           <div className="card-body" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: 240 }}>
             <AlertTriangle size={40} color="#e74c3c" />
             <h2 style={{ margin: '10px 0 4px', color: '#e74c3c' }}>{resumen?.productos_stock_bajo ?? 0}</h2>

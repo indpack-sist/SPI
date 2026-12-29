@@ -39,6 +39,19 @@ const formatearUnidad = (u) => {
   return norm || 'UND';
 };
 
+const obtenerCodigoProducto = (p) =>
+  String(
+    p?.codigo ?? p?.codigo_producto ?? p?.cod_producto ?? p?.sku ?? ''
+  ).trim();
+
+const formatearProductoConCodigo = (p) => {
+  const codigo = obtenerCodigoProducto(p);
+  const nombre = String(p?.nombre ?? p?.producto ?? 'Sin nombre').trim();
+  if (!codigo) return nombre;
+  if (nombre.toLowerCase().startsWith(codigo.toLowerCase())) return nombre;
+  return `${codigo} · ${nombre}`;
+};
+
 const normalizarClaveUnidad = (v) =>
   String(v || '')
     .trim()
@@ -94,7 +107,7 @@ const obtenerProductoId = (p, idx = 0) => {
   if (p?.id != null && String(p.id).trim() !== '') {
     return `id:${String(p.id).trim()}`;
   }
-  const cod = String(p?.codigo || '').trim();
+  const cod = obtenerCodigoProducto(p);
   return cod ? `cod:${cod}` : `idx:${idx}`;
 };
 
@@ -284,7 +297,7 @@ function Dashboard() {
       if (active) {
         if (listProd.length) {
           const ordenados = [...listProd].sort((a, b) =>
-            String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es')
+            formatearProductoConCodigo(a).localeCompare(formatearProductoConCodigo(b), 'es')
           );
           setProductosFiltro(ordenados);
           setErrorProductos(null);
@@ -311,7 +324,7 @@ function Dashboard() {
       const unidad = unidadTexto ? formatearUnidad(unidadTexto) : idUnidad === 2 ? 'MIL' : '';
       if (!unidad) continue;
 
-      const codigoRaw = normalizarClaveUnidad(p?.codigo || p?.codigo_producto || p?.cod_producto || p?.sku || '');
+      const codigoRaw = normalizarClaveUnidad(obtenerCodigoProducto(p));
       if (codigoRaw) {
         porCodigo.set(codigoRaw, unidad);
         porCodigo.set(compactarClave(codigoRaw), unidad);
@@ -341,14 +354,20 @@ function Dashboard() {
     const q = busquedaProducto.trim().toLowerCase();
     const base = Array.isArray(productosFiltro) ? productosFiltro : [];
     const filtrados = q
-      ? base.filter((p) => `${p.codigo || ''} ${p.nombre || ''}`.toLowerCase().includes(q))
+      ? base.filter((p) =>
+          formatearProductoConCodigo(p).toLowerCase().includes(q)
+        )
       : base;
-    return filtrados.map((p, idx) => ({
-      id: obtenerProductoId(p, idx),
-      nombre: p.nombre || 'Sin nombre',
-      codigo: p.codigo || '',
-      unidadMedida: p.unidad_medida || p.unidad || ''
-    }));
+    return filtrados.map((p, idx) => {
+      const codigo = obtenerCodigoProducto(p);
+      return {
+        id: obtenerProductoId(p, idx),
+        nombre: p.nombre || 'Sin nombre',
+        codigo,
+        etiqueta: formatearProductoConCodigo(p),
+        unidadMedida: p.unidad_medida || p.unidad || ''
+      };
+    });
   }, [productosFiltro, busquedaProducto]);
 
   const filtrosClientesActivos = useMemo(() => {
@@ -398,7 +417,7 @@ function Dashboard() {
       if (productosSeleccionados.includes(pid)) {
         if (p.id_producto != null) setIds.add(String(p.id_producto));
         if (p.id != null) setIds.add(String(p.id));
-        const cod = normalizarClaveUnidad(p.codigo || '');
+        const cod = normalizarClaveUnidad(obtenerCodigoProducto(p));
         if (cod) {
           setCodigos.add(cod);
           setCodigos.add(compactarClave(cod));
@@ -592,7 +611,7 @@ function Dashboard() {
           if (!forzarTodasLasOrdenesCliente && filtrosProductosActivos) {
             if (!coincideProducto(r)) return false;
           } else if (!tieneMultiProd && qProd) {
-            const prodStr = `${r.codigo || ''} ${r.producto || ''}`.toLowerCase();
+            const prodStr = formatearProductoConCodigo(r).toLowerCase();
             if (!prodStr.includes(qProd)) return false;
           }
 
@@ -762,7 +781,7 @@ function Dashboard() {
     const mapa = new Map();
     for (const r of filasConectadasCalendario) {
       const empresa = String(r.cliente || 'SIN CLIENTE').trim() || 'SIN CLIENTE';
-      const codigo = String(r.codigo || '').trim() || 'SIN-COD';
+      const codigo = obtenerCodigoProducto(r) || 'SIN-COD';
       const producto = String(r.producto || 'Sin nombre').trim();
       const unidad = formatearUnidad(r.unidad);
       const clave = `${empresa}__${codigo}__${producto}__${unidad}`;
@@ -783,7 +802,10 @@ function Dashboard() {
       mapa.set(clave, cur);
     }
     return Array.from(mapa.values()).sort((a, b) =>
-      `${a.empresa} ${a.producto}`.localeCompare(`${b.empresa} ${b.producto}`, 'es')
+      `${a.empresa} ${formatearProductoConCodigo(a)}`.localeCompare(
+        `${b.empresa} ${formatearProductoConCodigo(b)}`,
+        'es'
+      )
     );
   }, [filasConectadasCalendario]);
 
@@ -826,10 +848,12 @@ function Dashboard() {
   const productosSeleccionadosDetalle = useMemo(() => {
     return productosSeleccionados.map((pid) => {
       const match = productosFiltro.find((p, idx) => obtenerProductoId(p, idx) === pid);
+      const codigo = match ? obtenerCodigoProducto(match) : '';
       return {
         id: pid,
         nombre: match?.nombre || pid,
-        codigo: match?.codigo || '',
+        codigo,
+        etiqueta: match ? formatearProductoConCodigo(match) : pid,
         unidad: match?.unidad_medida || match?.unidad || ''
       };
     });
@@ -845,9 +869,9 @@ function Dashboard() {
   }, [clientesSeleccionadosDetalle, busquedaCliente]);
 
   const nombreProductoFiltro = useMemo(() => {
-    if (productosSeleccionadosDetalle.length === 1) return productosSeleccionadosDetalle[0].nombre;
+    if (productosSeleccionadosDetalle.length === 1) return productosSeleccionadosDetalle[0].etiqueta;
     if (productosSeleccionadosDetalle.length > 1) {
-      return productosSeleccionadosDetalle.map((p) => p.nombre).join(', ');
+      return productosSeleccionadosDetalle.map((p) => p.etiqueta).join(', ');
     }
     return busquedaProducto.trim();
   }, [productosSeleccionadosDetalle, busquedaProducto]);
@@ -890,7 +914,9 @@ function Dashboard() {
     try {
       setExportandoFiltro(true);
       const clientesUnicos = new Set(filasConectadasCalendario.map((r) => r.cliente || 'SIN CLIENTE'));
-      const productosUnicos = new Set(filasConectadasCalendario.map((r) => r.producto || r.codigo || ''));
+      const productosUnicos = new Set(
+        filasConectadasCalendario.map((r) => formatearProductoConCodigo(r))
+      );
       await exportarInformeDetalladoExcel({
         clienteNombre: nombreClienteFiltro,
         clientesCount: clientesUnicos.size,
@@ -1135,6 +1161,9 @@ function Dashboard() {
                       <button type="button" className={`btn btn-sm ${modoSeleccionFecha === 'fin' ? 'btn-primary' : 'btn-outline'}`} style={{ flex: 1, fontSize: '11px', padding: '3px 6px' }} onClick={() => setModoSeleccionFecha('fin')}>Hasta: {fechasFiltro.fin}</button>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '3px', textAlign: 'center', fontSize: '11px' }}>
+                      {['D', 'L', 'M', 'M', 'J', 'V', 'S'].map((d, idx) => (
+                        <div key={idx} className="text-muted" style={{ padding: '2px 0', fontWeight: 700 }}>{d}</div>
+                      ))}
                       {diasCalendario.map((iso, idx) => {
                         if (!iso) return <div key={`empty-${idx}`} />;
                         const enRango = fechasFiltro.inicio && fechasFiltro.fin && iso >= fechasFiltro.inicio && iso <= fechasFiltro.fin;
@@ -1192,6 +1221,37 @@ function Dashboard() {
               </button>
             </div>
 
+            {productosSeleccionadosDetalle.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '12px' }}>
+                {productosSeleccionadosDetalle.map((p) => (
+                  <span
+                    key={p.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      background: 'var(--accent)',
+                      color: '#000',
+                      fontSize: '12px',
+                      fontWeight: 600
+                    }}
+                  >
+                    <span>{p.etiqueta}</span>
+                    <button
+                      type="button"
+                      onClick={() => toggleProductoSeleccionado(p.id)}
+                      style={{ background: 'transparent', border: 'none', color: '#000', cursor: 'pointer', display: 'inline-flex' }}
+                      title="Quitar producto"
+                    >
+                      <X size={13} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px', marginBottom: '14px' }}>
               <div>
                 <strong style={{ fontSize: '12px' }}>Clientes ({clientesDesglose.length})</strong>
@@ -1223,7 +1283,7 @@ function Dashboard() {
                         background: activo ? 'var(--accent)' : 'rgba(255,255,255,0.03)',
                         color: activo ? '#000' : 'inherit', cursor: 'pointer'
                       }}>
-                        {activo ? `✓ ${p.nombre}` : p.nombre}
+                        {activo ? `✓ ${p.etiqueta}` : p.etiqueta}
                       </button>
                     );
                   })}
@@ -1264,6 +1324,7 @@ function Dashboard() {
                           const rowKey = `${grupo.empresa}-${r.nroOrden || r._idx}-${i}`;
                           const expandida = Boolean(filasExpandidas[rowKey]);
                           const tieneDetalle = Array.isArray(r.detalleOrdenes) && r.detalleOrdenes.length > 0;
+                          const etiquetaFila = formatearProductoConCodigo(r);
                           return (
                             <React.Fragment key={rowKey}>
                               <tr onClick={() => tieneDetalle && setFilasExpandidas((prev) => ({ ...prev, [rowKey]: !prev[rowKey] }))}>
@@ -1272,12 +1333,12 @@ function Dashboard() {
                                     <td style={estiloColPrincipal}>{r.nroOrden || '—'}</td>
                                     <td>{String(r.fecha || '').slice(0, 10) || '—'}</td>
                                     <td>{r.cliente}</td>
-                                    <td><div className="rank-name">{r.producto}</div>{r.codigo && <div className="rank-sub">{r.codigo}</div>}</td>
+                                    <td><div className="rank-name">{etiquetaFila}</div></td>
                                   </>
                                 ) : (
                                   <>
                                     <td style={estiloColPrincipal}>{r.cliente}</td>
-                                    <td><div className="rank-name">{r.producto}</div>{r.codigo && <div className="rank-sub">{r.codigo}</div>}</td>
+                                    <td><div className="rank-name">{etiquetaFila}</div></td>
                                   </>
                                 )}
                                 <td className="text-right font-bold">{Number(r.cantidad || 0).toLocaleString('es-PE')}</td>
@@ -1289,7 +1350,7 @@ function Dashboard() {
                                 <tr>
                                   <td colSpan={colSpanTotal}>
                                     {r.detalleOrdenes.map((d, di) => (
-                                      <div key={di}>{d.nro_orden || d.fecha} · {d.producto} · Cant: {d.cantidad}</div>
+                                      <div key={di}>{d.nro_orden || d.fecha} · {formatearProductoConCodigo(d)} · Cant: {d.cantidad}</div>
                                     ))}
                                   </td>
                                 </tr>
@@ -1364,7 +1425,7 @@ function Dashboard() {
                     {resumenDetalladoProductos.map((item) => (
                       <tr key={`${item.empresa}-${item.codigo}-${item.unidad}`}>
                         <td>{item.empresa}</td>
-                        <td><div className="rank-name">{item.producto}</div><div className="rank-sub">{item.codigo}</div></td>
+                        <td><div className="rank-name">{formatearProductoConCodigo(item)}</div></td>
                         <td className="text-right">{item.ordenes}</td>
                         <td className="text-right font-bold">{item.cantidad.toLocaleString('es-PE')}</td>
                         <td>{item.unidad}</td>
@@ -1391,7 +1452,7 @@ function Dashboard() {
               <tbody>
                 {(resumen?.top_productos || []).map((p) => (
                   <tr key={p.id_producto || p.codigo}>
-                    <td><div className="rank-name">{p.nombre}</div><div className="rank-sub">{p.codigo}</div></td>
+                    <td><div className="rank-name">{formatearProductoConCodigo(p)}</div></td>
                     <td className="text-right">{Number(p.total_cantidad || 0).toLocaleString('es-PE')}</td>
                     <td className="text-right">{formatearPEN(p.valor_pen)}</td>
                     <td className="text-right">{formatearUSD(p.valor_usd)}</td>
@@ -1437,7 +1498,7 @@ function Dashboard() {
               <tbody>
                 {produccionFinalizada.map((op, i) => (
                   <tr key={`${op.codigo || op.producto}-${i}`}>
-                    <td>{op.producto}</td>
+                    <td>{formatearProductoConCodigo(op)}</td>
                     <td className="text-right">{op.total_ordenes}</td>
                     <td className="text-right">{Number(op.cantidad_total || 0).toLocaleString('es-PE')}</td>
                     <td>{op.desglose_supervisores || 'Sin asignar'}</td>

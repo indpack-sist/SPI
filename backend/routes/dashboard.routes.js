@@ -4,6 +4,7 @@ import * as dashboardController from '../controllers/dashboard.controller.js';
 const router = express.Router();
 
 router.get('/resumen', dashboardController.obtenerResumenGeneral);
+router.get('/clientes', dashboardController.obtenerClientesDashboard);
 router.get('/inventario-valorizado', dashboardController.obtenerInventarioValorizado);
 router.get('/productos-costo', dashboardController.obtenerProductosConCosto);
 router.get('/estadisticas-movimientos', dashboardController.obtenerEstadisticasMovimientos);

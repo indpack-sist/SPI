@@ -1,9 +1,30 @@
 import { executeQuery } from '../config/database.js';
 import {
   obtenerTipoCambioCache,
-  actualizarTipoCambio,
-  convertirPENaUSD
+  actualizarTipoCambio
 } from '../services/tipo-cambio.service.js';
+
+
+const IMPORTE_LINEA = 'COALESCE(dov.subtotal, dov.cantidad * dov.precio_unitario, 0)';
+
+const EXPRESION_DESPACHADA_REAL = `
+  CASE
+    WHEN ov.estado IN ('Despachada', 'Entregada') THEN COALESCE(dov.cantidad, 0)
+    WHEN COALESCE(dov.cantidad_despachada, 0) > 0 THEN LEAST(COALESCE(dov.cantidad, 0), COALESCE(dov.cantidad_despachada, 0))
+    ELSE LEAST(
+      COALESCE(dov.cantidad, 0),
+      COALESCE((
+        SELECT SUM(ds.cantidad)
+        FROM salidas s
+        INNER JOIN detalle_salidas ds ON ds.id_salida = s.id_salida
+        WHERE s.id_orden_venta = ov.id_orden_venta
+          AND ds.id_producto = dov.id_producto
+          AND s.estado != 'Anulado'
+      ), 0)
+    )
+  END
+`;
+
 
 export const obtenerTipoCambioActual = async (req, res) => {
   try {
@@ -26,7 +47,7 @@ export const actualizarTipoCambioManual = async (req, res) => {
     }
   } catch (error) {
     console.error('Error al actualizar tipo de cambio:', error);
-    res.status(500).json({ success: false, error: 'Error al actualizar tipo de cambio' });
+    res.status(500).json({ error: 'Error al actualizar tipo de cambio' });
   }
 };
 
@@ -51,7 +72,7 @@ export const obtenerResumenGeneral = async (req, res) => {
         SUM(CASE WHEN moneda = 'USD' THEN total ELSE 0 END) AS ventas_usd,
         COUNT(*) AS total_ordenes
        FROM ordenes_venta ov
-       WHERE estado != 'Anulado' ${whereDateOV}`,
+       WHERE estado != 'Cancelada' ${whereDateOV}`,
       paramsDate
     );
 
@@ -117,7 +138,7 @@ export const obtenerResumenGeneral = async (req, res) => {
         SUM(CASE WHEN ov.moneda = 'USD' THEN ov.total ELSE 0 END) AS monto_usd
        FROM ordenes_venta ov
        INNER JOIN clientes c ON ov.id_cliente = c.id_cliente
-       WHERE ov.estado != 'Anulado' ${whereDateOV}
+       WHERE ov.estado != 'Cancelada' ${whereDateOV}
        GROUP BY c.id_cliente, c.razon_social
        ORDER BY monto_pen DESC, monto_usd DESC
        LIMIT 10`,
@@ -351,7 +372,7 @@ export const obtenerVentasPorCliente = async (req, res) => {
       agrupacion = 'detalle'
     } = req.query;
 
-    let whereClause = `WHERE ov.estado != 'Anulado'`;
+    let whereClause = `WHERE ov.estado != 'Cancelada'`;
     const params = [];
 
     if (id_cliente && id_cliente !== 'TODOS') {
@@ -415,26 +436,39 @@ export const obtenerVentasPorCliente = async (req, res) => {
         SELECT
           DATE_FORMAT(ov.fecha_emision, '%Y-%m-%d') AS fecha,
           COALESCE(NULLIF(TRIM(ov.numero_orden), ''), CAST(ov.id_orden_venta AS CHAR)) AS nro_orden,
+          ov.orden_compra_cliente AS orden_compra,
+          ov.estado AS estado_ov,
           c.id_cliente,
           c.razon_social AS cliente,
-          GROUP_CONCAT(DISTINCT CONCAT(p.codigo, ' - ', p.nombre) ORDER BY p.nombre SEPARATOR ' | ') AS producto,
-          COUNT(*) AS items_count,
-          'UND' AS unidad,
+          p.id_producto,
+          p.codigo,
+          p.nombre AS producto,
+          COALESCE(p.unidad_medida, dov.unidad_medida_libre, 'UND') AS unidad,
           SUM(COALESCE(dov.cantidad, 0)) AS cantidad,
+          SUM(${EXPRESION_DESPACHADA_REAL}) AS cantidad_despachada,
+          GREATEST(SUM(COALESCE(dov.cantidad, 0)) - SUM(${EXPRESION_DESPACHADA_REAL}), 0) AS saldo_pendiente,
+          CASE
+            WHEN MAX(ov.estado) IN ('Despachada', 'Entregada') THEN MAX(ov.estado)
+            WHEN SUM(${EXPRESION_DESPACHADA_REAL}) >= SUM(COALESCE(dov.cantidad, 0)) AND SUM(COALESCE(dov.cantidad, 0)) > 0 THEN 'Despachada'
+            WHEN SUM(${EXPRESION_DESPACHADA_REAL}) > 0 THEN 'Despacho Parcial'
+            ELSE COALESCE(MAX(ov.estado), 'En Espera')
+          END AS estado_despacho,
           CASE WHEN SUM(COALESCE(dov.cantidad, 0)) > 0
-            THEN SUM(COALESCE(dov.subtotal, dov.cantidad * dov.precio_unitario, 0)) / SUM(COALESCE(dov.cantidad, 0))
+            THEN SUM(${IMPORTE_LINEA}) / SUM(COALESCE(dov.cantidad, 0))
             ELSE 0
           END AS precio_unitario,
           COALESCE(ov.moneda, 'PEN') AS moneda,
-          SUM(COALESCE(dov.subtotal, dov.cantidad * dov.precio_unitario, 0)) AS total
+          SUM(${IMPORTE_LINEA}) AS total
         FROM ordenes_venta ov
         INNER JOIN clientes c ON ov.id_cliente = c.id_cliente
         INNER JOIN detalle_orden_venta dov ON ov.id_orden_venta = dov.id_orden_venta
-        INNER JOIN productos p ON dov.id_producto = p.id_producto
+        LEFT JOIN productos p ON dov.id_producto = p.id_producto
         ${whereClause}
         GROUP BY
-          ov.id_orden_venta, ov.numero_orden, ov.fecha_emision,
-          c.id_cliente, c.razon_social, ov.moneda
+          ov.id_orden_venta, ov.numero_orden, ov.orden_compra_cliente, ov.estado, ov.fecha_emision,
+          c.id_cliente, c.razon_social,
+          p.id_producto, p.codigo, p.nombre, p.unidad_medida, dov.unidad_medida_libre,
+          ov.moneda
         ${havingParts.length ? `HAVING ${havingParts.join(' AND ')}` : ''}
         ORDER BY ov.fecha_emision DESC, ov.id_orden_venta DESC
       `;
@@ -444,61 +478,39 @@ export const obtenerVentasPorCliente = async (req, res) => {
         SELECT
           MIN(DATE_FORMAT(ov.fecha_emision, '%Y-%m-%d')) AS fecha,
           COUNT(DISTINCT ov.id_orden_venta) AS nro_orden,
+          GROUP_CONCAT(DISTINCT ov.estado ORDER BY ov.estado SEPARATOR ', ') AS estado_ov,
           c.id_cliente,
           c.razon_social AS cliente,
           p.id_producto,
           p.codigo,
           p.nombre AS producto,
-          COALESCE(p.unidad_medida, 'UND') AS unidad,
-          SUM(dov.cantidad) AS cantidad,
-          AVG(dov.precio_unitario) AS precio_unitario,
+          COALESCE(p.unidad_medida, dov.unidad_medida_libre, 'UND') AS unidad,
+          SUM(COALESCE(dov.cantidad, 0)) AS cantidad,
+          SUM(${EXPRESION_DESPACHADA_REAL}) AS cantidad_despachada,
+          GREATEST(SUM(COALESCE(dov.cantidad, 0)) - SUM(${EXPRESION_DESPACHADA_REAL}), 0) AS saldo_pendiente,
+          CASE
+            WHEN SUM(COALESCE(dov.cantidad, 0)) <= 0 THEN 'En Espera'
+            WHEN SUM(${EXPRESION_DESPACHADA_REAL}) >= SUM(COALESCE(dov.cantidad, 0)) THEN 'Despachada'
+            WHEN SUM(${EXPRESION_DESPACHADA_REAL}) > 0 THEN 'Despacho Parcial'
+            ELSE 'En Espera'
+          END AS estado_despacho,
+          CASE WHEN SUM(COALESCE(dov.cantidad, 0)) > 0
+            THEN SUM(${IMPORTE_LINEA}) / SUM(COALESCE(dov.cantidad, 0))
+            ELSE AVG(dov.precio_unitario)
+          END AS precio_unitario,
           COALESCE(ov.moneda, 'PEN') AS moneda,
-          SUM(COALESCE(dov.subtotal, dov.cantidad * dov.precio_unitario, 0)) AS total
+          SUM(${IMPORTE_LINEA}) AS total
         FROM ordenes_venta ov
         INNER JOIN clientes c ON ov.id_cliente = c.id_cliente
         INNER JOIN detalle_orden_venta dov ON ov.id_orden_venta = dov.id_orden_venta
-        INNER JOIN productos p ON dov.id_producto = p.id_producto
+        LEFT JOIN productos p ON dov.id_producto = p.id_producto
         ${whereClause}
         GROUP BY
           c.id_cliente, c.razon_social,
-          p.id_producto, p.codigo, p.nombre, p.unidad_medida,
+          p.id_producto, p.codigo, p.nombre, p.unidad_medida, dov.unidad_medida_libre,
           ov.moneda
         ${havingParts.length ? `HAVING ${havingParts.join(' AND ')}` : ''}
         ORDER BY cantidad DESC
-      `;
-      queryParams = [...params, ...havingParams];
-    } else if (agrupacion === 'periodo') {
-      const exprPeriodo =
-        tipo_fecha === 'anio' ? '%Y' :
-        tipo_fecha === 'semana' ? '%x-S%v' :
-        tipo_fecha === 'dia' ? '%Y-%m-%d' : '%Y-%m';
-
-      query = `
-        SELECT
-          DATE_FORMAT(ov.fecha_emision, '${exprPeriodo}') AS fecha,
-          COUNT(DISTINCT ov.id_orden_venta) AS nro_orden,
-          c.id_cliente,
-          c.razon_social AS cliente,
-          p.id_producto,
-          p.codigo,
-          p.nombre AS producto,
-          COALESCE(p.unidad_medida, 'UND') AS unidad,
-          SUM(dov.cantidad) AS cantidad,
-          AVG(dov.precio_unitario) AS precio_unitario,
-          COALESCE(ov.moneda, 'PEN') AS moneda,
-          SUM(COALESCE(dov.subtotal, dov.cantidad * dov.precio_unitario, 0)) AS total
-        FROM ordenes_venta ov
-        INNER JOIN clientes c ON ov.id_cliente = c.id_cliente
-        INNER JOIN detalle_orden_venta dov ON ov.id_orden_venta = dov.id_orden_venta
-        INNER JOIN productos p ON dov.id_producto = p.id_producto
-        ${whereClause}
-        GROUP BY
-          fecha,
-          c.id_cliente, c.razon_social,
-          p.id_producto, p.codigo, p.nombre, p.unidad_medida,
-          ov.moneda
-        ${havingParts.length ? `HAVING ${havingParts.join(' AND ')}` : ''}
-        ORDER BY fecha DESC, cantidad DESC
       `;
       queryParams = [...params, ...havingParams];
     } else {
@@ -507,20 +519,30 @@ export const obtenerVentasPorCliente = async (req, res) => {
         SELECT
           DATE_FORMAT(ov.fecha_emision, '%Y-%m-%d') AS fecha,
           COALESCE(NULLIF(TRIM(ov.numero_orden), ''), CAST(ov.id_orden_venta AS CHAR)) AS nro_orden,
+          ov.orden_compra_cliente AS orden_compra,
+          ov.estado AS estado_ov,
           c.id_cliente,
           c.razon_social AS cliente,
           p.id_producto,
           p.codigo,
           p.nombre AS producto,
-          COALESCE(p.unidad_medida, 'UND') AS unidad,
+          COALESCE(p.unidad_medida, dov.unidad_medida_libre, 'UND') AS unidad,
           COALESCE(dov.cantidad, 0) AS cantidad,
+          ${EXPRESION_DESPACHADA_REAL} AS cantidad_despachada,
+          GREATEST(COALESCE(dov.cantidad, 0) - (${EXPRESION_DESPACHADA_REAL}), 0) AS saldo_pendiente,
+          CASE
+            WHEN ov.estado IN ('Despachada', 'Entregada') THEN ov.estado
+            WHEN (${EXPRESION_DESPACHADA_REAL}) >= COALESCE(dov.cantidad, 0) AND COALESCE(dov.cantidad, 0) > 0 THEN 'Despachada'
+            WHEN (${EXPRESION_DESPACHADA_REAL}) > 0 THEN 'Despacho Parcial'
+            ELSE ov.estado
+          END AS estado_despacho,
           COALESCE(dov.precio_unitario, 0) AS precio_unitario,
           COALESCE(ov.moneda, 'PEN') AS moneda,
-          COALESCE(dov.subtotal, dov.cantidad * dov.precio_unitario, 0) AS total
+          ${IMPORTE_LINEA} AS total
         FROM ordenes_venta ov
         INNER JOIN clientes c ON ov.id_cliente = c.id_cliente
         INNER JOIN detalle_orden_venta dov ON ov.id_orden_venta = dov.id_orden_venta
-        INNER JOIN productos p ON dov.id_producto = p.id_producto
+        LEFT JOIN productos p ON dov.id_producto = p.id_producto
         ${whereClause} ${whereCant}
         ORDER BY ov.fecha_emision DESC, ov.id_orden_venta DESC
       `;
@@ -535,13 +557,29 @@ export const obtenerVentasPorCliente = async (req, res) => {
     const rows = (result.data || []).map((row) => ({
       ...row,
       cantidad: parseFloat(row.cantidad || 0),
+      cantidad_despachada: parseFloat(row.cantidad_despachada || 0),
+      saldo_pendiente: parseFloat(row.saldo_pendiente || 0),
       precio_unitario: parseFloat(row.precio_unitario || 0),
       total: parseFloat(row.total || 0)
     }));
 
+    const totales = rows.reduce(
+      (acc, r) => {
+        const mon = String(r.moneda || 'PEN').toUpperCase();
+        acc.cantidad_ov += r.cantidad;
+        acc.cantidad_despachada += r.cantidad_despachada;
+        acc.saldo_pendiente += r.saldo_pendiente;
+        if (mon === 'USD') acc.total_usd += r.total;
+        else acc.total_pen += r.total;
+        return acc;
+      },
+      { cantidad_ov: 0, cantidad_despachada: 0, saldo_pendiente: 0, total_pen: 0, total_usd: 0 }
+    );
+
     res.json({
       success: true,
       data: rows,
+      totales,
       total: rows.length,
       message: rows.length === 0 ? 'No hay datos' : undefined
     });

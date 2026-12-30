@@ -120,6 +120,17 @@ export const empleadosAPI = {
   delete: (id) => api.delete(`/empleados/${id}`)
 };
 
+export const flotaAPI = {
+  // Confirma en server.js / app.js si flota.routes.js se monta en '/flota' o en otro prefijo
+  getAll: (params) => api.get('/flota', { params }),
+  getDisponibles: (params) => api.get('/flota/disponibles', { params }),
+  getParaOrdenes: (params) => api.get('/flota/para-ordenes', { params }),
+  getById: (id) => api.get(`/flota/${id}`),
+  create: (data) => api.post('/flota', data),
+  update: (id, data) => api.put(`/flota/${id}`, data),
+  delete: (id) => api.delete(`/flota/${id}`)
+};
+
 export const prospectosAPI = {
   buscarRuc: (id) => api.post(`/prospectos/${id}/buscar-ruc`),
   getJobs: () => api.get('/prospectos/jobs'),

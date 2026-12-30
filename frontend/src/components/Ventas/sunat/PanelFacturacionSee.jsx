@@ -3,8 +3,9 @@ import { Zap, FileText, RefreshCw, FileMinus, Ban, FileCode, FileCheck, Pencil, 
 import Modal from '../../UI/Modal';
 import Alert from '../../UI/Alert';
 import BadgeEstadoSunat from './BadgeEstadoSunat';
-import { sunatAPI } from '../../../config/api'; 
+import { sunatAPI } from '../../../config/api';
 import '../../../pages/Ventas/Ventas.css';
+
 const MOTIVOS = {
   '07': [
     ['01', 'Anulación de la operación'], ['02', 'Anulación por error en el RUC'],
@@ -17,7 +18,7 @@ const MOTIVOS = {
 
 export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, soloLectura = false }) {
   const [alerta, setAlerta] = useState(null);
-  const [seleccionados, setSeleccionados] = useState({}); // <-- PONER AQUÍ ADENTRO
+  const [seleccionados, setSeleccionados] = useState({});
   const [procesando, setProcesando] = useState(false);
   const [modalEmitir, setModalEmitir] = useState(false);
   const [modalNota, setModalNota] = useState(null);
@@ -91,6 +92,18 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
   const guiasSistemaPayload = guiasSistemaElegidas.map((g) => ({ serie: g.serie, numero: g.numero }));
   const guiasPreliminar = [...guiasSistemaElegidas, ...guiasRef];
   const ubicacionExport = preview?.ubicacionEntregaExportacion || null;
+  const ubicacionExportTexto = ubicacionExport
+    ? (typeof ubicacionExport === 'string'
+      ? ubicacionExport
+      : [
+          ubicacionExport.direccion,
+          ubicacionExport.distrito,
+          ubicacionExport.provincia,
+          ubicacionExport.departamento,
+          ubicacionExport.pais,
+          ubicacionExport.ubigeo && `Ubigeo ${ubicacionExport.ubigeo}`,
+        ].filter(Boolean).join(' · ') || '—')
+    : null;
 
   const agregarGuia = () => {
     const tipo_documento = nuevaGuia.tipo_documento;
@@ -114,10 +127,10 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
   const diasDesdeEmision = (f) => (f.fecha_emision_iso
     ? Math.round((new Date(`${hoyISO}T00:00:00`) - new Date(`${f.fecha_emision_iso}T00:00:00`)) / 86400000)
     : null);
- const notaQueAnula = (f) => comprobantes.find((x) => x.id_factura_ref === f.id_factura
-  && x.codigo_tipo_sunat === '07' && ['01', '02'].includes(String(x.motivo_nota_codigo))
-  && x.sunat_estado === 'ACEPTADO'
-  && Math.abs(Number(x.total || 0) - Number(f.total || 0)) <= 0.05);
+  const notaQueAnula = (f) => comprobantes.find((x) => x.id_factura_ref === f.id_factura
+    && x.codigo_tipo_sunat === '07' && ['01', '02'].includes(String(x.motivo_nota_codigo))
+    && x.sunat_estado === 'ACEPTADO'
+    && Math.abs(Number(x.total || 0) - Number(f.total || 0)) <= 0.05);
   const facturaEnVuelo = comprobantes.find((f) => f.codigo_tipo_sunat === '01'
     && f.estado !== 'Anulada'
     && f.sunat_estado === 'ENVIADO');
@@ -125,20 +138,18 @@ export default function PanelFacturacionSee({ orden, facturas = [], onRefresh, s
     && Number(orden?.facturado_sunat) !== 1
     && !facturaEnVuelo;
 
- 
+  const lineasPayload = lineasFactura
+    .filter((l) => seleccionados[l.id_detalle])
+    .map((l) => ({ id_detalle: l.id_detalle, cantidad: Number(cantidades[l.id_detalle] ?? 0) }))
+    .filter((l) => l.cantidad > 0);
 
-    const lineasPayload = lineasFactura
-  .filter((l) => seleccionados[l.id_detalle])
-  .map((l) => ({ id_detalle: l.id_detalle, cantidad: Number(cantidades[l.id_detalle] ?? 0) }))
-  .filter((l) => l.cantidad > 0);
+  const cantidadesExceden = lineasFactura.some(
+    (l) => seleccionados[l.id_detalle] && Number(cantidades[l.id_detalle] ?? 0) - Number(l.pendiente) > 1e-6
+  );
 
-const cantidadesExceden = lineasFactura.some(
-  (l) => seleccionados[l.id_detalle] && Number(cantidades[l.id_detalle] ?? 0) - Number(l.pendiente) > 1e-6
-);
-
-const esParcial = lineasFactura.some(
-  (l) => !seleccionados[l.id_detalle] || Number(cantidades[l.id_detalle] ?? 0) + 1e-6 < Number(l.pendiente)
-);
+  const esParcial = lineasFactura.some(
+    (l) => !seleccionados[l.id_detalle] || Number(cantidades[l.id_detalle] ?? 0) + 1e-6 < Number(l.pendiente)
+  );
 
   const errorMsg = (e) => {
     const d = e?.response?.data;
@@ -237,14 +248,14 @@ const esParcial = lineasFactura.some(
   const permiteSeleccionItems = !!modalNota?.factura;
   const controlSaldo09 = esDisminucion;
 
-const itemsDisminucion = Object.values(notaItems)
-  .filter((it) => it.seleccionado && Number(it.disminucion_valor) > 0)
-  .map((it) => ({
-    id_detalle_ref: it.id_detalle_ref,
-    codigo: it.codigo,
-    cantidad: Number(it.cantidad),
-    disminucion_valor: Number(it.disminucion_valor)
-  }));
+  const itemsDisminucion = Object.values(notaItems)
+    .filter((it) => it.seleccionado && Number(it.disminucion_valor) > 0)
+    .map((it) => ({
+      id_detalle_ref: it.id_detalle_ref,
+      codigo: it.codigo,
+      cantidad: Number(it.cantidad),
+      disminucion_valor: Number(it.disminucion_valor)
+    }));
 
   const itemNotaValido = (it) => {
     const cant = Number(it.cantidad);
@@ -269,19 +280,17 @@ const itemsDisminucion = Object.values(notaItems)
     ? itemsDisminucion.length > 0 && itemsDisminucionValidos
     : Number(notaMontoGlobal) > 0 && (esNotaDebito || Number(notaMontoGlobal) <= Number(notaCatalogo?.saldoDisponible || 0)));
 
+  const esMotivoAnulacionTotal = notaTipo === '07' && ['01', '02'].includes(String(notaMotivo));
 
-
-    const esMotivoAnulacionTotal = notaTipo === '07' && ['01', '02'].includes(String(notaMotivo));
-
-const listaItemsNota = Object.values(notaItems || {});
-const cubreTotalFactura = notaModo === 'item'
-  && listaItemsNota.length > 0
-  && listaItemsNota.every((it) => (
-    it.seleccionado
-    && Math.abs(Number(it.cantidad) - Number(it.cantidad_original)) <= 1e-6
-    && Math.abs(Number(it.disminucion_valor) - Number(it.valor_unitario_original)) <= 0.01
-  ));
-const errorMotivoParcial = esMotivoAnulacionTotal && !cubreTotalFactura;
+  const listaItemsNota = Object.values(notaItems || {});
+  const cubreTotalFactura = notaModo === 'item'
+    && listaItemsNota.length > 0
+    && listaItemsNota.every((it) => (
+      it.seleccionado
+      && Math.abs(Number(it.cantidad) - Number(it.cantidad_original)) <= 1e-6
+      && Math.abs(Number(it.disminucion_valor) - Number(it.valor_unitario_original)) <= 0.01
+    ));
+  const errorMotivoParcial = esMotivoAnulacionTotal && !cubreTotalFactura;
 
   const handleEmitirNota = async () => {
     const r = await tras(() => sunatAPI.emitirNota({
@@ -323,8 +332,8 @@ const errorMotivoParcial = esMotivoAnulacionTotal && !cubreTotalFactura;
         setPreview(r.data);
         const lf = Array.isArray(r.data?.lineas) ? r.data.lineas : [];
         setLineasFactura(lf);
-setCantidades(Object.fromEntries(lf.map((l) => [l.id_detalle, String(l.pendiente ?? l.cantidad ?? 0)])));
-setSeleccionados(Object.fromEntries(lf.map((l) => [l.id_detalle, Number(l.pendiente ?? l.cantidad ?? 0) > 0])));
+        setCantidades(Object.fromEntries(lf.map((l) => [l.id_detalle, String(l.pendiente ?? l.cantidad ?? 0)])));
+        setSeleccionados(Object.fromEntries(lf.map((l) => [l.id_detalle, Number(l.pendiente ?? l.cantidad ?? 0) > 0])));
         setObservaciones(r.data?.observacion || '');
         setOrdenCompra(r.data?.ordenCompra || '');
         setGuiasRef([]);
@@ -339,9 +348,7 @@ setSeleccionados(Object.fromEntries(lf.map((l) => [l.id_detalle, Number(l.pendie
     return () => { cancel = true; };
   }, [modalEmitir, orden?.id_orden_venta]);
 
-
-
-useEffect(() => {
+  useEffect(() => {
     if (!modalNota?.factura) return undefined;
     let cancel = false;
     setNotaCatalogoLoading(true);
@@ -390,9 +397,7 @@ useEffect(() => {
     return () => { cancel = true; };
   }, [modalNota, notaTipo, notaMotivo, orden?.detalle]);
 
-
-
-const itemsSeleccionados = Object.values(notaItems || {})
+  const itemsSeleccionados = Object.values(notaItems || {})
     .filter((it) => Boolean(it?.seleccionado))
     .map((it) => {
       const cantRaw = Number(it.cantidad ?? it.cantidad_original ?? 0);
@@ -415,34 +420,29 @@ const itemsSeleccionados = Object.values(notaItems || {})
 
   const firmaSeleccion = JSON.stringify(itemsSeleccionados);
 
- useEffect(() => {
-  if (!modalNota?.factura || notaStep !== 2) return undefined;
-  let cancel = false;
-  setNotaPreviewLoading(true);
-  setNotaPreviewError(null);
+  useEffect(() => {
+    if (!modalNota?.factura || notaStep !== 2) return undefined;
+    let cancel = false;
+    setNotaPreviewLoading(true);
+    setNotaPreviewError(null);
 
-  const payloadItems = notaModo === 'global'
-    ? { modo: 'global', monto_global: Number(notaMontoGlobal || 0) }
-    : { modo: 'item', items: itemsSeleccionados };
+    const payloadItems = notaModo === 'global'
+      ? { modo: 'global', monto_global: Number(notaMontoGlobal || 0) }
+      : { modo: 'item', items: itemsSeleccionados };
 
-  sunatAPI.previewNota({
-    id_factura_ref: modalNota.factura.id_factura,
-    tipo: notaTipo,
-    motivo_codigo: notaMotivo,
-    ...payloadItems
-  })
-    .then((r) => { if (!cancel) setNotaPreview(r.data); })
-    .catch((e) => { if (!cancel) setNotaPreviewError(errorMsg(e)); })
-    .finally(() => { if (!cancel) setNotaPreviewLoading(false); });
+    sunatAPI.previewNota({
+      id_factura_ref: modalNota.factura.id_factura,
+      tipo: notaTipo,
+      motivo_codigo: notaMotivo,
+      ...payloadItems
+    })
+      .then((r) => { if (!cancel) setNotaPreview(r.data); })
+      .catch((e) => { if (!cancel) setNotaPreviewError(errorMsg(e)); })
+      .finally(() => { if (!cancel) setNotaPreviewLoading(false); });
 
-  return () => { cancel = true; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-}, [modalNota, notaStep, notaTipo, notaMotivo, notaModo, notaMontoGlobal, firmaSeleccion]);
-
-
- 
-
-
+    return () => { cancel = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modalNota, notaStep, notaTipo, notaMotivo, notaModo, notaMontoGlobal, firmaSeleccion]);
 
   if (soloLectura && comprobantes.length === 0) return null;
 
@@ -523,22 +523,21 @@ const itemsSeleccionados = Object.values(notaItems || {})
                       <Send size={13} className="mr-1" /> Reenviar
                     </button>
                   )}
-              {!soloLectura && esFactura && aceptado && (
-  <button className="btn btn-xs btn-outline" onClick={() => abrirNota(f)} disabled={procesando} title="Emitir Nota de Crédito/Débito">
-    <FileMinus size={13} className="mr-1" /> NC/ND
-  </button>
-)}
-{!soloLectura && (esFactura || esNC || esND) && aceptado && (
-  <button
-    className="btn btn-xs btn-danger"
-    onClick={() => { setBajaMotivo(''); setModalBaja({ factura: f, diasRestantes: diasEmitida === null ? null : 7 - diasEmitida }); }}
-    disabled={procesando || bajaVencida || bajaEnProceso}
-    title={bajaEnProceso ? 'Baja en proceso: esperando respuesta de SUNAT' : bajaVencida ? 'Plazo de baja vencido (más de 7 días)' : 'Anular ante SUNAT mediante Comunicación de Baja (hasta 7 días desde emisión)'}
-  >
-    <Ban size={13} className="mr-1" /> Baja
-  </button>
-)}
-
+                  {!soloLectura && esFactura && aceptado && (
+                    <button className="btn btn-xs btn-outline" onClick={() => abrirNota(f)} disabled={procesando} title="Emitir Nota de Crédito/Débito">
+                      <FileMinus size={13} className="mr-1" /> NC/ND
+                    </button>
+                  )}
+                  {!soloLectura && (esFactura || esNC || esND) && aceptado && (
+                    <button
+                      className="btn btn-xs btn-danger"
+                      onClick={() => { setBajaMotivo(''); setModalBaja({ factura: f, diasRestantes: diasEmitida === null ? null : 7 - diasEmitida }); }}
+                      disabled={procesando || bajaVencida || bajaEnProceso}
+                      title={bajaEnProceso ? 'Baja en proceso: esperando respuesta de SUNAT' : bajaVencida ? 'Plazo de baja vencido (más de 7 días)' : 'Anular ante SUNAT mediante Comunicación de Baja (hasta 7 días desde emisión)'}
+                    >
+                      <Ban size={13} className="mr-1" /> Baja
+                    </button>
+                  )}
                 </div>
                 {esRechazo && (f.sunat_response_desc || f.sunat_response_code) && (
                   <div className="w-full text-xs bg-red-50 border border-red-200 vt-text-danger rounded px-2 py-1">
@@ -561,7 +560,7 @@ const itemsSeleccionados = Object.values(notaItems || {})
         </div>
       )}
 
-  <Modal
+      <Modal
         isOpen={!!modalNota}
         onClose={() => !procesando && setModalNota(null)}
         title={notaStep === 1 ? 'Emitir Nota de Crédito / Débito' : `Preliminar de ${notaTipo === '08' ? 'Nota de Débito' : 'Nota de Crédito'}`}
@@ -622,21 +621,21 @@ const itemsSeleccionados = Object.values(notaItems || {})
                   className="form-select w-full"
                   value={notaMotivo}
                   disabled={procesando}
-              onChange={(e) => {
-  const cod = e.target.value;
-  setNotaMotivo(cod);
-  if (notaTipo === '07' && ['01', '02', '06'].includes(cod)) {
-    setNotaModo('item');
-    setNotaItems((prev) => Object.fromEntries(
-      Object.entries(prev).map(([k, it]) => [k, {
-        ...it,
-        seleccionado: true,
-        cantidad: it.cantidad_original,
-        disminucion_valor: String(it.valor_unitario_original || '')
-      }])
-    ));
-  }
-}}
+                  onChange={(e) => {
+                    const cod = e.target.value;
+                    setNotaMotivo(cod);
+                    if (notaTipo === '07' && ['01', '02', '06'].includes(cod)) {
+                      setNotaModo('item');
+                      setNotaItems((prev) => Object.fromEntries(
+                        Object.entries(prev).map(([k, it]) => [k, {
+                          ...it,
+                          seleccionado: true,
+                          cantidad: it.cantidad_original,
+                          disminucion_valor: String(it.valor_unitario_original || '')
+                        }])
+                      ));
+                    }
+                  }}
                 >
                   {(MOTIVOS[notaTipo] || []).map(([cod, txt]) => (
                     <option key={cod} value={cod}>{cod} — {txt}</option>
@@ -690,7 +689,7 @@ const itemsSeleccionados = Object.values(notaItems || {})
                 </div>
 
                 {notaCatalogoLoading && <p className="text-xs text-muted">Cargando ítems de la factura…</p>}
- {notaModo === 'item' && !notaCatalogoLoading && (
+                {notaModo === 'item' && !notaCatalogoLoading && (
                   <div className="border border-gray-200 rounded overflow-x-auto">
                     <div className="px-3 py-2 text-xs font-semibold bg-gray-50">Seleccione los ítems de la Factura Electrónica</div>
                     <table className="w-full text-xs">
@@ -757,7 +756,7 @@ const itemsSeleccionados = Object.values(notaItems || {})
                     </table>
                   </div>
                 )}
-               
+
                 {notaModo === 'item' && notaEditando && notaItems[notaEditando] && (() => {
                   const it = notaItems[notaEditando];
                   const base = Number(it.cantidad || 0) * Number(it.disminucion_valor || 0);
@@ -860,23 +859,23 @@ const itemsSeleccionados = Object.values(notaItems || {})
                 )}
               </div>
             )}
-{errorMotivoParcial && (
-  <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-2 py-1">
-    El motivo <strong>{notaMotivo}</strong> anula toda la factura y exige seleccionar el 100% de los ítems. Para emitir una nota por un solo producto o monto parcial, cambie el motivo a <strong>07 (Devolución por ítem)</strong>, <strong>05 (Descuento por ítem)</strong> o <strong>09 (Disminución en el valor)</strong>.
-  </div>
-)}
+            {errorMotivoParcial && (
+              <div className="text-xs text-red-600 bg-red-50 border border-red-200 rounded px-2 py-1">
+                El motivo <strong>{notaMotivo}</strong> anula toda la factura y exige seleccionar el 100% de los ítems. Para emitir una nota por un solo producto o monto parcial, cambie el motivo a <strong>07 (Devolución por ítem)</strong>, <strong>05 (Descuento por ítem)</strong> o <strong>09 (Disminución en el valor)</strong>.
+              </div>
+            )}
 
-<div className="flex justify-end gap-2 pt-2 border-t border-gray-200">
-  <button className="btn btn-sm btn-outline" onClick={() => setModalNota(null)} disabled={procesando}>Cerrar</button>
-  <button
-    className="btn btn-sm btn-primary"
-    onClick={() => setNotaStep(2)}
-    disabled={procesando || !notaSustento.trim() || notaCatalogoLoading || !disminucionValida || errorMotivoParcial}
-  >
-    Continuar
-  </button>
-</div>
-     </div>    
+            <div className="flex justify-end gap-2 pt-2 border-t border-gray-200">
+              <button className="btn btn-sm btn-outline" onClick={() => setModalNota(null)} disabled={procesando}>Cerrar</button>
+              <button
+                className="btn btn-sm btn-primary"
+                onClick={() => setNotaStep(2)}
+                disabled={procesando || !notaSustento.trim() || notaCatalogoLoading || !disminucionValida || errorMotivoParcial}
+              >
+                Continuar
+              </button>
+            </div>
+          </div>
         )}
 
         {notaStep === 2 && (
@@ -1008,7 +1007,8 @@ const itemsSeleccionados = Object.values(notaItems || {})
           </div>
         )}
       </Modal>
-  <Modal
+
+      <Modal
         isOpen={modalEmitir}
         onClose={() => !procesando && setModalEmitir(false)}
         title={emitStep === 1 ? 'Emitir Factura Electrónica (SEE)' : 'Preliminar de Factura Electrónica'}
@@ -1199,7 +1199,7 @@ const itemsSeleccionados = Object.values(notaItems || {})
                 {guiasPreliminar.length > 0 && (
                   <div><strong>Guías:</strong> {guiasPreliminar.map((g) => `${g.serie}-${g.numero}`).join(', ')}</div>
                 )}
-                {ubicacionExport && <div><strong>Ubicación exportación:</strong> {ubicacionExport}</div>}
+                {ubicacionExportTexto && <div><strong>Ubicación exportación:</strong> {ubicacionExportTexto}</div>}
                 {preview.totales && (
                   <div className="pt-2 border-t border-gray-100 flex justify-between font-semibold">
                     <span>Total</span>
@@ -1233,10 +1233,8 @@ const itemsSeleccionados = Object.values(notaItems || {})
         )}
       </Modal>
 
-      {/* Modal de comunicación de baja */}
       <Modal isOpen={!!modalBaja} onClose={() => !procesando && setModalBaja(null)} title="Comunicación de baja (RA)" size="sm">
         {(() => {
-          const esNotaBaja = ['07', '08'].includes(String(modalBaja?.factura?.codigo_tipo_sunat));
           const docLabel = modalBaja?.factura?.codigo_tipo_sunat === '07'
             ? 'la Nota de Crédito'
             : modalBaja?.factura?.codigo_tipo_sunat === '08'
@@ -1248,30 +1246,28 @@ const itemsSeleccionados = Object.values(notaItems || {})
               <p>
                 Se anulará ante SUNAT {docLabel} <strong className="font-mono">{modalBaja?.factura?.numero_factura}</strong> por {fmt(modalBaja?.factura?.total)}.
                 {modalBaja?.diasRestantes != null && (
-                  <span className="text-muted"> {modalBaja.diasRestantes === 0 ? 'Hoy es el último día para hacerlo.' : `Quedan ${modalBaja.diasRestantes} día(s) del plazo de 7.`}</span>
+                  <span className="block text-xs text-muted mt-1">
+                    Días restantes para baja: {Math.max(0, modalBaja.diasRestantes)}.
+                  </span>
                 )}
               </p>
-              <div className="text-xs bg-amber-50 border border-amber-200 text-amber-700 rounded px-2 py-1">
-                <p className="font-semibold">Qué pasará si SUNAT la acepta:</p>
-                <ul className="list-disc vt-pl-4">
-                  <li>Es definitivo: el comprobante no se puede recuperar.</li>
-                  <li>En SUNAT figurará como anulado, con monto 0.</li>
-                  {esNotaBaja ? (
-                    <li>La factura de origen seguirá vigente por su importe original.</li>
-                  ) : (
-                    <li>La orden quedará sin factura y lista para volver a facturar.</li>
-                  )}
-                  <li>Stock y pagos no cambian: cualquier devolución se registra aparte.</li>
-                </ul>
+              <div className="form-group">
+                <label className="form-label">Motivo de la baja</label>
+                <textarea
+                  className="form-input w-full"
+                  rows={3}
+                  value={bajaMotivo}
+                  onChange={(e) => setBajaMotivo(e.target.value)}
+                  disabled={procesando}
+                  placeholder="Indique el motivo de anulación..."
+                />
               </div>
-              <div>
-                <label className="block text-xs text-muted mb-1">Motivo de la baja (se envía a SUNAT y aparecerá en el PDF y en el historial)</label>
-                <textarea className="form-input w-full" rows={3} value={bajaMotivo} onChange={(e) => setBajaMotivo(e.target.value)} placeholder="Ej: Error en emisión del comprobante" />
-              </div>
-              <div className="flex justify-end gap-2">
-                <button className="btn btn-sm btn-outline" onClick={() => setModalBaja(null)} disabled={procesando}>Cancelar</button>
-                <button className="btn btn-sm btn-danger" onClick={handleBaja} disabled={procesando || !bajaMotivo.trim()}>
-                  {procesando ? 'Enviando… (hasta 1 min)' : `Dar de baja ${modalBaja?.factura?.numero_factura || ''}`.trim()}
+              <div className="flex justify-end gap-2 pt-2 border-t border-gray-200">
+                <button type="button" className="btn btn-sm btn-outline" onClick={() => setModalBaja(null)} disabled={procesando}>
+                  Cancelar
+                </button>
+                <button type="button" className="btn btn-sm btn-danger" onClick={handleBaja} disabled={procesando || !bajaMotivo.trim()}>
+                  Confirmar baja
                 </button>
               </div>
             </div>

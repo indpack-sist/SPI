@@ -1188,7 +1188,7 @@ export const sunatAPI = {
     if (!response.ok) {
       let msg = 'No se pudo generar el Excel';
       try { msg = (await response.json())?.error || msg; } catch {}
-      throw new Error(errorData.error || 'No se pudo generar el Excel');
+      throw new Error(msg);
     }
     dispararDescarga(await response.blob(), `compras-sunat-${periodo}.xlsx`);
     return { success: true };
@@ -1212,4 +1212,12 @@ export const sunatAPI = {
     return response.blob();
   },
   ping: () => api.get('/sunat/ping')
+};
+
+export const authAPI = {
+  login: (credentials) => api.post('/auth/login', credentials),
+  register: (data) => api.post('/auth/register', data),
+  logout: () => api.post('/auth/logout'),
+  verify: () => api.get('/auth/verify'),
+  me: () => api.get('/auth/me')
 };

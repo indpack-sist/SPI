@@ -105,6 +105,21 @@ export const clientesAPI = {
   deleteDireccion: (idDireccion) => api.delete(`/clientes/direcciones/${idDireccion}`)
 };
 
+export const empleadosAPI = {
+  getAll: (params) => api.get('/empleados', { params }),
+  getConductores: () => api.get('/empleados/conductores'),
+  getByRol: (rol) => api.get(`/empleados/rol/${rol}`),
+  validarDNI: (dni) => api.get(`/empleados/validar-dni/${dni}`),
+  validarEmail: (email) => api.get(`/empleados/validar-email/${encodeURIComponent(email)}`),
+  getClientesAsignados: (id) => api.get(`/empleados/${id}/clientes-asignados`),
+  updateClientesAsignados: (id, data) => api.put(`/empleados/${id}/clientes-asignados`, data),
+  getById: (id) => api.get(`/empleados/${id}`),
+  create: (data) => api.post('/empleados', data),
+  reemplazar: (id, data) => api.post(`/empleados/${id}/reemplazar`, data),
+  update: (id, data) => api.put(`/empleados/${id}`, data),
+  delete: (id) => api.delete(`/empleados/${id}`)
+};
+
 export const prospectosAPI = {
   buscarRuc: (id) => api.post(`/prospectos/${id}/buscar-ruc`),
   getJobs: () => api.get('/prospectos/jobs'),

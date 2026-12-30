@@ -342,14 +342,133 @@ export const entradasAPI = {
   create: (data) => api.post('/inventario/movimientos-entradas', data),
   update: (id, data) => api.put(`/inventario/movimientos-entradas/${id}`, data),
   delete: (id) => api.delete(`/inventario/movimientos-entradas/${id}`),
+
   createProductoRapido: (data) => api.post('/inventario/movimientos-entradas/producto-rapido', data),
   validarInventario: (data) => api.post('/inventario/movimientos-entradas/validar-inventario', data),
   crearProductoMultiInventario: (data) => api.post('/inventario/movimientos-entradas/crear-multi-inventario', data),
+
   registrarPago: (id, data) => api.post(`/inventario/movimientos-entradas/${id}/pagos`, data),
   getPagos: (id) => api.get(`/inventario/movimientos-entradas/${id}/pagos`),
   anularPago: (id, idPago) => api.delete(`/inventario/movimientos-entradas/${id}/pagos/${idPago}`),
   getResumenPagos: (id) => api.get(`/inventario/movimientos-entradas/${id}/pagos/resumen`),
-  getTiposInventario: () => api.get('/productos/tipos-inventario')
+
+  generarPDF: async (id) => {
+    try {
+      const response = await fetch(`${API_URL}/inventario/movimientos-entradas/${id}/pdf`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('token')}`,
+        }
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({
+          error: 'Error al generar PDF'
+        }));
+        throw new Error(errorData.error || 'Error al generar PDF');
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `entrada-${id}.pdf`;
+
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+      }, 100);
+
+      return { success: true };
+    } catch (error) {
+      console.error('Error al descargar PDF entrada:', error);
+      throw error;
+    }
+  },
+
+  getTiposInventario: () => api.get('/productos/tipos-inventario'),
+
+  generarControlMateriaPrimaPDF: async ({ fecha_inicio, fecha_fin, id_tipo_inventario } = {}) => {
+    try {
+      const query = new URLSearchParams({ fecha_inicio, fecha_fin });
+      if (id_tipo_inventario) query.append('id_tipo_inventario', id_tipo_inventario);
+
+      const response = await fetch(
+        `${API_URL}/inventario/movimientos-entradas/reportes/control-materia-prima?${query.toString()}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem('token')}`,
+          }
+        }
+      );
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ error: 'Error al generar PDF' }));
+        throw new Error(errorData.error || 'Error al generar PDF');
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `control-materia-prima-${fecha_inicio}_${fecha_fin}.pdf`;
+
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+      }, 100);
+
+      return { success: true };
+    } catch (error) {
+      console.error('Error al descargar Control de Materia Prima:', error);
+      throw error;
+    }
+  },
+
+  generarControlMateriaPrimaXLSX: async ({ fecha_inicio, fecha_fin, id_tipo_inventario } = {}) => {
+    try {
+      const query = new URLSearchParams({ fecha_inicio, fecha_fin });
+      if (id_tipo_inventario) query.append('id_tipo_inventario', id_tipo_inventario);
+
+      const response = await fetch(
+        `${API_URL}/inventario/movimientos-entradas/reportes/control-materia-prima/xlsx?${query.toString()}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${localStorage.getItem('token')}`,
+          }
+        }
+      );
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ error: 'Error al generar Excel' }));
+        throw new Error(errorData.error || 'Error al generar Excel');
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `control-materia-prima-${fecha_inicio}_${fecha_fin}.xlsx`;
+
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+      }, 100);
+
+      return { success: true };
+    } catch (error) {
+      console.error('Error al descargar Control de Materia Prima (Excel):', error);
+      throw error;
+    }
+  }
 };
 
 export const salidasAPI = {
@@ -359,6 +478,43 @@ export const salidasAPI = {
   create: (data) => api.post('/inventario/movimientos-salidas', data),
   update: (id, data) => api.put(`/inventario/movimientos-salidas/${id}`, data),
   delete: (id) => api.delete(`/inventario/movimientos-salidas/${id}`),
+
+  generarPDF: async (id) => {
+    try {
+      const response = await fetch(`${API_URL}/inventario/movimientos-salidas/${id}/pdf`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('token')}`,
+        }
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({
+          error: 'Error al generar PDF'
+        }));
+        throw new Error(errorData.error || 'Error al generar PDF');
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `salida-${id}.pdf`;
+
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+      }, 100);
+
+      return { success: true };
+    } catch (error) {
+      console.error('Error al descargar PDF salida:', error);
+      throw error;
+    }
+  },
+
   getTiposInventario: () => api.get('/productos/tipos-inventario')
 };
 
@@ -367,13 +523,119 @@ export const transferenciasAPI = {
   getById: (id) => api.get(`/inventario/transferencias/${id}`),
   create: (data) => api.post('/inventario/transferencias', data),
   delete: (id) => api.delete(`/inventario/transferencias/${id}`),
+
   getProductosDisponibles: (params) => api.get(`/inventario/transferencias/productos-disponibles?${new URLSearchParams(params).toString()}`),
   getResumenStock: () => api.get('/inventario/transferencias/resumen-stock'),
+
+  generarPDF: async (id) => {
+    try {
+      const response = await fetch(`${API_URL}/inventario/transferencias/${id}/pdf`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('token')}`,
+        }
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({
+          error: 'Error al generar PDF'
+        }));
+        throw new Error(errorData.error || 'Error al generar PDF');
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `transferencia-${id}.pdf`;
+
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+      }, 100);
+
+      return { success: true };
+    } catch (error) {
+      console.error('Error al descargar PDF transferencia:', error);
+      throw error;
+    }
+  },
+
   getTiposInventario: () => api.get('/productos/tipos-inventario')
 };
 
 export const inventarioAPI = {
-  getResumenStock: () => api.get('/inventario/transferencias/resumen-stock')
+  getResumenStock: () => api.get('/inventario/transferencias/resumen-stock'),
+
+  descargarKardexPDF: async (params = {}) => {
+    const query = new URLSearchParams();
+    if (params.fecha_inicio) query.append('fecha_inicio', params.fecha_inicio);
+    if (params.fecha_fin) query.append('fecha_fin', params.fecha_fin);
+    if (params.id_tipo_inventario) query.append('id_tipo_inventario', params.id_tipo_inventario);
+
+    const response = await fetch(`${API_URL}/inventario/kardex/pdf?${query.toString()}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${localStorage.getItem('token')}`,
+      }
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({ error: 'Error al generar el Kardex' }));
+      throw new Error(errorData.error || 'Error al generar el Kardex');
+    }
+
+    const blob = await response.blob();
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `kardex-${params.fecha_inicio || 'inicio'}-${params.fecha_fin || 'hoy'}.pdf`;
+
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    }, 100);
+
+    return { success: true };
+  },
+
+  descargarKardexXLSX: async (params = {}) => {
+    const query = new URLSearchParams();
+    if (params.fecha_inicio) query.append('fecha_inicio', params.fecha_inicio);
+    if (params.fecha_fin) query.append('fecha_fin', params.fecha_fin);
+    if (params.id_tipo_inventario) query.append('id_tipo_inventario', params.id_tipo_inventario);
+
+    const response = await fetch(`${API_URL}/inventario/kardex/xlsx?${query.toString()}`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${localStorage.getItem('token')}`,
+      }
+    });
+
+    if (!response.ok) {
+      const errorData = await response.json().catch(() => ({ error: 'Error al generar el Kardex' }));
+      throw new Error(errorData.error || 'Error al generar el Kardex');
+    }
+
+    const blob = await response.blob();
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `kardex-${params.fecha_inicio || 'inicio'}-${params.fecha_fin || 'hoy'}.xlsx`;
+
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    }, 100);
+
+    return { success: true };
+  }
 };
 
 export const dashboard = {
@@ -392,29 +654,285 @@ export const dashboard = {
 export const ordenesProduccionAPI = {
   getAll: (params) => api.get('/produccion/ordenes', { params }),
   getById: (id) => api.get(`/produccion/ordenes/${id}`),
+
   create: (data) => api.post('/produccion/ordenes', data),
-  update: (id, data) => api.put(`/produccion/ordenes/${id}`, data)
+  update: (id, data) => api.put(`/produccion/ordenes/${id}`, data),
+
+  asignarRecetaYSupervisor: (id, data) => api.put(`/produccion/ordenes/${id}/asignar-receta-supervisor`, data),
+  completarAsignacion: (id, data) => api.put(`/produccion/ordenes/${id}/completar-asignacion`, data),
+  editarCompleta: (id, data) => api.put(`/produccion/ordenes/${id}/editar-completa`, data),
+
+  iniciar: (id, data) => api.post(`/produccion/ordenes/${id}/iniciar`, data),
+  pausar: (id) => api.post(`/produccion/ordenes/${id}/pausar`),
+  reanudar: (id) => api.post(`/produccion/ordenes/${id}/reanudar`),
+
+  registrarParcial: (id, data) => api.post(`/produccion/ordenes/${id}/registrar-parcial`, data),
+  getRegistrosParciales: (id) => api.get(`/produccion/ordenes/${id}/registros-parciales`),
+
+  finalizar: (id, data) => api.post(`/produccion/ordenes/${id}/finalizar`, data),
+  verificarCalidad: (id, data) => api.post(`/produccion/ordenes/${id}/verificar-calidad`, data),
+
+  cancelar: (id) => api.post(`/produccion/ordenes/${id}/cancelar`),
+  anular: (id) => api.post(`/produccion/ordenes/${id}/anular`),
+
+  getConsumoMateriales: (id) => api.get(`/produccion/ordenes/${id}/consumo-materiales`),
+  getAnalisisConsumo: (id) => api.get(`/produccion/ordenes/${id}/analisis-consumo`),
+
+  getProductosMerma: () => api.get('/produccion/ordenes/auxiliar/productos-merma'),
+  getMermasOrden: (id) => api.get(`/produccion/ordenes/${id}/mermas`),
+
+  generarPDF: async (id) => {
+    try {
+      const response = await fetch(`${API_URL}/produccion/ordenes/${id}/pdf`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('token')}`,
+        }
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({
+          error: 'Error al generar PDF'
+        }));
+        throw new Error(errorData.error || 'Error al generar PDF');
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `orden-produccion-${id}.pdf`;
+
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+      }, 100);
+
+      return { success: true };
+    } catch (error) {
+      console.error('Error al descargar PDF orden producción:', error);
+      throw error;
+    }
+  },
+
+  downloadHojaRuta: async (id) => {
+    try {
+      const response = await fetch(`${API_URL}/produccion/ordenes/${id}/hoja-ruta`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('token')}`,
+        }
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({
+          error: 'Error al generar Hoja de Ruta'
+        }));
+        throw new Error(errorData.error || 'Error al generar Hoja de Ruta');
+      }
+
+      const blob = await response.blob();
+      return { success: true, data: blob };
+    } catch (error) {
+      console.error('Error al descargar Hoja de Ruta:', error);
+      throw error;
+    }
+  },
+
+  subirAdjunto: (id, formData) => api.post(`/produccion/ordenes/${id}/adjuntos`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
+  getAdjuntos: (id) => api.get(`/produccion/ordenes/${id}/adjuntos`),
+  eliminarAdjunto: (idAdjunto) => api.delete(`/produccion/ordenes/adjuntos/${idAdjunto}`)
 };
 
 export const incidenciasAPI = {
   getAll: (params) => api.get('/calidad/incidencias', { params }),
   getById: (id) => api.get(`/calidad/incidencias/${id}`),
-  create: (data) => api.post('/calidad/incidencias', data)
+  create: (data) => api.post('/calidad/incidencias', data),
+  update: (id, data) => api.put(`/calidad/incidencias/${id}`, data),
+  cambiarEstado: (id, data) => api.patch(`/calidad/incidencias/${id}/estado`, data),
+  getHistorial: (id) => api.get(`/calidad/incidencias/${id}/historial`),
+  getPorProducto: (idProducto) => api.get(`/calidad/incidencias/producto/${idProducto}`),
+  getTipos: () => api.get('/calidad/incidencias/auxiliar/tipos'),
+
+  subirAdjunto: (id, formData) => api.post(`/calidad/incidencias/${id}/adjuntos`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
+  getAdjuntos: (id) => api.get(`/calidad/incidencias/${id}/adjuntos`),
+  eliminarAdjunto: (idAdjunto) => api.delete(`/calidad/incidencias/adjuntos/${idAdjunto}`)
 };
 
 export const cotizacionesAPI = {
-  getAll: (filtros = {}) => api.get('/cotizaciones', { params: filtros }),
+  getAll: (filtros = {}) => {
+    const params = new URLSearchParams();
+    if (filtros.estado) params.append('estado', filtros.estado);
+    if (filtros.prioridad) params.append('prioridad', filtros.prioridad);
+    if (filtros.fecha_inicio) params.append('fecha_inicio', filtros.fecha_inicio);
+    if (filtros.fecha_fin) params.append('fecha_fin', filtros.fecha_fin);
+    if (filtros.search) params.append('search', filtros.search);
+    if (filtros.page) params.append('page', filtros.page);
+    if (filtros.limit) params.append('limit', filtros.limit);
+    if (filtros.orden) params.append('orden', filtros.orden);
+    if (filtros.solo_datos) params.append('solo_datos', '1');
+
+    return api.get(`/cotizaciones?${params.toString()}`);
+  },
+
   getById: (id) => api.get(`/cotizaciones/${id}`),
+  getNavegacion: (id) => api.get(`/cotizaciones/${id}/navegacion`),
   create: (data) => api.post('/cotizaciones', data),
   update: (id, data) => api.put(`/cotizaciones/${id}`, data),
-  delete: (id) => api.delete(`/cotizaciones/${id}`)
+  rectificarCantidad: (id, data) => api.put(`/cotizaciones/${id}/rectificar`, data),
+  addDireccion: (data) => api.post('/cotizaciones/direccion-cliente', data),
+  duplicar: (id) => api.post(`/cotizaciones/${id}/duplicar`),
+  actualizarEstado: (id, estado) => api.put(`/cotizaciones/${id}/estado`, { estado }),
+  actualizarPrioridad: (id, prioridad) => api.put(`/cotizaciones/${id}/prioridad`, { prioridad }),
+  getEstadisticas: () => api.get('/cotizaciones/estadisticas'),
+
+  descargarPDF: (id) => {
+    const token = localStorage.getItem('token');
+    return api.get(`/cotizaciones/${id}/pdf`, {
+      responseType: 'blob',
+      headers: {
+        Authorization: `Bearer ${token}`
+      }
+    });
+  }
 };
 
 export const ordenesVentaAPI = {
-  getAll: (filtros = {}) => api.get('/ordenes-venta', { params: filtros }),
+  getAll: (filtros = {}) => {
+    const params = new URLSearchParams();
+
+    const appendFilter = (key, value) => {
+      if (Array.isArray(value)) {
+        if (value.length > 0) params.append(key, value.join(','));
+      } else if (value) {
+        params.append(key, value);
+      }
+    };
+
+    appendFilter('estado', filtros.estado);
+    appendFilter('prioridad', filtros.prioridad);
+    appendFilter('estado_pago', filtros.estado_pago);
+    appendFilter('estado_verificacion', filtros.estado_verificacion);
+    appendFilter('tipo_comprobante', filtros.tipo_comprobante);
+    appendFilter('estado_sunat', filtros.estado_sunat);
+    appendFilter('vendedor', filtros.vendedor);
+    appendFilter('filtro_moneda', filtros.moneda);
+    appendFilter('fecha_inicio', filtros.fecha_inicio);
+    appendFilter('fecha_fin', filtros.fecha_fin);
+    appendFilter('search', filtros.search);
+    appendFilter('page', filtros.page);
+    appendFilter('limit', filtros.limit);
+    if (filtros.solo_datos) params.append('solo_datos', '1');
+
+    return api.get(`/ordenes-venta?${params.toString()}`);
+  },
+
   getById: (id) => api.get(`/ordenes-venta/${id}`),
+
+  create: (data) => api.post('/ordenes-venta', data, {
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  }),
+
+  update: (id, data) => api.put(`/ordenes-venta/${id}`, data, {
+    headers: {
+      'Content-Type': 'multipart/form-data'
+    }
+  }),
+
+  rectificarCantidad: (id, data) => api.put(`/ordenes-venta/${id}/rectificar`, data),
+  addDireccion: (data) => api.post('/ordenes-venta/direccion-cliente', data),
+  reservarStock: (id) => api.post(`/ordenes-venta/${id}/reservar`),
+  ejecutarReservaStock: (id, data) => api.post(`/ordenes-venta/${id}/ejecutar-reserva`, data),
+  crearOrdenProduccion: (id, data) => api.post(`/ordenes-venta/${id}/crear-orden-produccion`, data),
+  generarGuiaInterna: (id) => api.post(`/ordenes-venta/${id}/guia-interna`),
+
+  actualizarEstado: (id, estado, fecha_entrega_real = null) =>
+    api.put(`/ordenes-venta/${id}/estado`, { estado, fecha_entrega_real }),
+
+  actualizarPrioridad: (id, prioridad) =>
+    api.put(`/ordenes-venta/${id}/prioridad`, { prioridad }),
+
+  actualizarTipoComprobante: (id, data) =>
+    api.put(`/ordenes-venta/${id}/tipo-comprobante`, data),
+
+  actualizarTransporte: (id, data) =>
+    api.put(`/ordenes-venta/${id}/transporte`, data),
+
+  registrarPago: (id, data) => api.post(`/ordenes-venta/${id}/pagos`, data, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  }),
+
+  getPagos: (id) => api.get(`/ordenes-venta/${id}/pagos`),
+  anularPago: (id, idPago) => api.delete(`/ordenes-venta/${id}/pagos/${idPago}`),
+
+  actualizarComprobantesPago: (id, idPago, formData) =>
+    api.put(`/ordenes-venta/${id}/pagos/${idPago}/comprobantes`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    }),
+
+  getResumenPagos: (id) => api.get(`/ordenes-venta/${id}/pagos/resumen`),
+  getEstadisticas: () => api.get('/ordenes-venta/estadisticas'),
+  getSalidas: (id) => api.get(`/ordenes-venta/${id}/salidas`),
+  registrarDespacho: (id, data) => api.post(`/ordenes-venta/${id}/despacho`, data),
+  anularDespacho: (id, idSalida, body = {}) => api.delete(`/ordenes-venta/${id}/salidas/${idSalida}`, { data: body }),
+  asignarGuiaInternaASalida: (id, idSalida) => api.post(`/ordenes-venta/${id}/salidas/${idSalida}/asignar-guia-interna`),
+
+  anularOrden: (id, motivo_anulacion) =>
+    api.delete(`/ordenes-venta/${id}/anular`, { data: { motivo_anulacion } }),
+
+  getOrdenesPendientesVerificacion: () => api.get('/ordenes-venta/verificacion/pendientes'),
+  getDatosVerificacion: (id) => api.get(`/ordenes-venta/${id}/verificacion/datos`),
+  aprobarVerificacion: (id, data) => api.post(`/ordenes-venta/${id}/verificacion/aprobar`, data),
+  rechazarVerificacion: (id, data) => api.post(`/ordenes-venta/${id}/verificacion/rechazar`, data),
+  reenviarVerificacion: (id) => api.post(`/ordenes-venta/${id}/verificacion/reenviar`),
+
+  marcarFacturadoSunat: (id, data) => api.patch(`/ordenes-venta/${id}/facturar-sunat`, data),
+  desmarcarFacturadoSunat: (id) => api.patch(`/ordenes-venta/${id}/desmarcar-sunat`),
+  getFacturas: (id) => api.get(`/ordenes-venta/${id}/facturas`),
+  anularFacturaSunat: (id, idFactura, data) => api.post(`/ordenes-venta/${id}/facturas/${idFactura}/anular`, data),
+  eliminarFactura: (id, idFactura, data) => api.delete(`/ordenes-venta/${id}/facturas/${idFactura}`, { data }),
+  getHistorialFacturasAnuladas: (id) => api.get(`/ordenes-venta/${id}/facturas-anuladas`),
+
+  descargarPDF: (id, tipo = 'orden') => {
+    return api.get(`/ordenes-venta/${id}/pdf`, {
+      params: { tipo },
+      responseType: 'blob'
+    });
+  },
+
+  descargarPDFGuiaInterna: (id) => {
+    return api.get(`/ordenes-venta/${id}/pdf-guia-interna`, {
+      responseType: 'blob'
+    });
+  },
+
+  descargarPDFGuiaInternaSalida: (id, idSalida) => {
+    return api.get(`/ordenes-venta/${id}/salidas/${idSalida}/pdf-guia-interna`, {
+      responseType: 'blob'
+    });
+  },
+
+  descargarPDFDespacho: (id, idSalida, incluirValores = false) => {
+    return api.get(`/ordenes-venta/${id}/salidas/${idSalida}/pdf`, {
+      params: incluirValores ? { valores: 1 } : {},
+      responseType: 'blob'
+    });
+  },
+
   getConductores: () => api.get('/ordenes-venta/catalogo/conductores'),
-  getVehiculos: () => api.get('/ordenes-venta/catalogo/vehiculos')
+  getVehiculos: () => api.get('/ordenes-venta/catalogo/vehiculos'),
+  verificarOC: (id, verificado) => api.patch(`/ordenes-venta/${id}/verificar-oc`, { verificado }),
+  getDocumentosAdicionales: (id) => api.get(`/ordenes-venta/${id}/documentos`),
+
+  agregarDocumentoAdicional: (id, formData) => api.post(`/ordenes-venta/${id}/documentos`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  }),
+
+  eliminarDocumentoAdicional: (id, idDoc) => api.delete(`/ordenes-venta/${id}/documentos/${idDoc}`)
 };
 
 export const guiasRemisionAPI = {

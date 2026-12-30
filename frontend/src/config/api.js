@@ -404,7 +404,10 @@ export const incidenciasAPI = {
 
 export const cotizacionesAPI = {
   getAll: (filtros = {}) => api.get('/cotizaciones', { params: filtros }),
-  getById: (id) => api.get(`/cotizaciones/${id}`)
+  getById: (id) => api.get(`/cotizaciones/${id}`),
+  create: (data) => api.post('/cotizaciones', data),
+  update: (id, data) => api.put(`/cotizaciones/${id}`, data),
+  delete: (id) => api.delete(`/cotizaciones/${id}`)
 };
 
 export const ordenesVentaAPI = {
@@ -440,7 +443,8 @@ export const cuentasPagoAPI = {
 };
 
 export const listasPreciosAPI = {
-  getByCliente: (idCliente) => api.get(`/listas-precios/cliente/${idCliente}`)
+  getByCliente: (idCliente) => api.get(`/listas-precios/cliente/${idCliente}`),
+  getCompletasByCliente: (idCliente) => api.get(`/listas-precios/cliente/${idCliente}/completas`)
 };
 
 export const notificacionesAPI = {
@@ -448,7 +452,8 @@ export const notificacionesAPI = {
 };
 
 export const tipoCambioAPI = {
-  obtener: () => api.get('/tipo-cambio')
+  obtener: () => api.get('/tipo-cambio'),
+  actualizar: () => api.post('/tipo-cambio/actualizar')
 };
 
 export const reportesAPI = {

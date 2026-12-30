@@ -936,46 +936,252 @@ export const ordenesVentaAPI = {
 };
 
 export const guiasRemisionAPI = {
-  getAll: (filtros = {}) => api.get('/guias-remision', { params: filtros }),
-  getById: (id) => api.get(`/guias-remision/${id}`)
+  getAll: (filtros = {}) => {
+    const params = new URLSearchParams();
+    if (filtros.estado) params.append('estado', filtros.estado);
+    if (filtros.fecha_inicio) params.append('fecha_inicio', filtros.fecha_inicio);
+    if (filtros.fecha_fin) params.append('fecha_fin', filtros.fecha_fin);
+    if (filtros.id_orden_venta) params.append('id_orden_venta', filtros.id_orden_venta);
+
+    return api.get(`/guias-remision?${params.toString()}`);
+  },
+
+  getById: (id) => api.get(`/guias-remision/${id}`),
+  create: (data) => api.post('/guias-remision', data),
+  update: (id, data) => api.put(`/guias-remision/${id}`, data),
+  createCompra: (data) => api.post('/guias-remision/compra', data),
+  getEmpresaRemitente: () => api.get('/guias-remision/empresa-remitente'),
+
+  getTransportistas: () => api.get('/guias-remision/transportistas'),
+  createTransportista: (data) => api.post('/guias-remision/transportistas', data),
+  consultarRuc: (ruc) => api.get(`/guias-remision/consulta-ruc/${ruc}`),
+  consultarDni: (dni) => api.get(`/guias-remision/consulta-dni/${dni}`),
+
+  getDestinatariosComex: () => api.get('/guias-remision/destinatarios-comex'),
+  createDestinatarioComex: (data) => api.post('/guias-remision/destinatarios-comex', data),
+
+  despachar: (id, data = {}) => api.post(`/guias-remision/${id}/despachar`, data),
+  marcarEntregada: (id, data = {}) => api.post(`/guias-remision/${id}/entregar`, data),
+  actualizarEstado: (id, estado) => api.put(`/guias-remision/${id}/estado`, { estado }),
+
+  getEstadisticas: () => api.get('/guias-remision/estadisticas'),
+
+  descargarPDF: async (id) => {
+    const response = await fetch(`${API_URL}/guias-remision/${id}/pdf`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${localStorage.getItem('token')}`,
+        'Content-Type': 'application/pdf',
+      }
+    });
+
+    if (!response.ok) throw new Error('Error al descargar PDF');
+
+    const blob = await response.blob();
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `guia-remision-${id}.pdf`;
+
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    }, 100);
+  }
 };
 
 export const guiasTransportistaAPI = {
-  getAll: (filtros = {}) => api.get('/guias-transportista', { params: filtros }),
-  getById: (id) => api.get(`/guias-transportista/${id}`)
+  getAll: (filtros = {}) => {
+    const params = new URLSearchParams();
+    if (filtros.estado) params.append('estado', filtros.estado);
+    if (filtros.fecha_inicio) params.append('fecha_inicio', filtros.fecha_inicio);
+    if (filtros.fecha_fin) params.append('fecha_fin', filtros.fecha_fin);
+
+    return api.get(`/guias-transportista?${params.toString()}`);
+  },
+
+  getById: (id) => api.get(`/guias-transportista/${id}`),
+  create: (data) => api.post('/guias-transportista', data),
+  actualizarEstado: (id, estado) => api.put(`/guias-transportista/${id}/estado`, { estado }),
+
+  getTransportistasFrecuentes: () => api.get('/guias-transportista/transportistas-frecuentes'),
+  getConductoresFrecuentes: () => api.get('/guias-transportista/conductores-frecuentes'),
+  getVehiculosFrecuentes: () => api.get('/guias-transportista/vehiculos-frecuentes'),
+
+  getEstadisticas: () => api.get('/guias-transportista/estadisticas'),
+
+  descargarPDF: async (id) => {
+    const response = await fetch(`${API_URL}/guias-transportista/${id}/pdf`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${localStorage.getItem('token')}`,
+        'Content-Type': 'application/pdf',
+      }
+    });
+
+    if (!response.ok) throw new Error('Error al descargar PDF');
+
+    const blob = await response.blob();
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `guia-transportista-${id}.pdf`;
+
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    }, 100);
+  }
 };
 
 export const comprasAPI = {
   getAll: (params) => api.get('/compras', { params }),
-  getById: (id) => api.get(`/compras/${id}`)
+  getById: (id) => api.get(`/compras/${id}`),
+  create: (data) => api.post('/compras', data),
+  parseXml: (xml) => api.post('/compras/parse-xml', { xml }),
+  update: (id, data) => api.put(`/compras/${id}`, data),
+
+  cancelar: (id, data) => api.patch(`/compras/${id}/cancelar`, data),
+  cambiarCuenta: (id, data) => api.patch(`/compras/${id}/cambiar-cuenta`, data),
+
+  getEstadisticas: (params) => api.get('/compras/estadisticas', { params }),
+  getAlertas: (params) => api.get('/compras/alertas', { params }),
+  getPorCuenta: (params) => api.get('/compras/por-cuenta', { params }),
+
+  registrarPago: (id, data) => api.post(`/compras/${id}/pagos`, data),
+  getResumenPagos: (id) => api.get(`/compras/${id}/pagos/resumen`),
+  getHistorialPagos: (id) => api.get(`/compras/${id}/pagos/historial`),
+
+  registrarReembolso: (id, data) => api.post(`/compras/${id}/reembolsos`, data),
+  establecerCronograma: (id, data) => api.post(`/compras/${id}/cronograma`, data),
+
+  getCuotas: (id, params) => api.get(`/compras/${id}/cuotas`, { params }),
+  getCuotaById: (id, idCuota) => api.get(`/compras/${id}/cuotas/${idCuota}`),
+  pagarCuota: (id, idCuota, data) => api.post(`/compras/${id}/cuotas/${idCuota}/pagar`, data),
+
+  registrarLetras: (id, data) => api.post(`/compras/${id}/letras`, data),
+  getLetras: (id, params) => api.get(`/compras/${id}/letras`, { params }),
+  pagarLetra: (idLetra, data) => api.post(`/compras/letras/${idLetra}/pagar`, data),
+
+  registrarIngreso: (id, data) => api.post(`/compras/${id}/ingresos`, data),
+  getIngresos: (id) => api.get(`/compras/${id}/ingresos`),
+  getItemsPendientes: (id) => api.get(`/compras/${id}/items-pendientes`),
+
+  descargarPDF: (id) => {
+    return api.get(`/compras/${id}/pdf`, {
+      responseType: 'blob'
+    }).then((response) => {
+      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const link = document.createElement('a');
+      link.href = url;
+
+      const contentDisposition = response.headers['content-disposition'];
+      let fileName = `OC-${id}.pdf`;
+      if (contentDisposition) {
+        const fileNameMatch = contentDisposition.match(/filename="(.+)"/);
+        if (fileNameMatch && fileNameMatch.length === 2) fileName = fileNameMatch[1];
+      }
+
+      link.setAttribute('download', fileName);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
+    });
+  }
 };
 
 export const pagosCobranzasAPI = {
   getAll: (params) => api.get('/pagos-cobranzas', { params }),
-  getResumen: (params) => api.get('/pagos-cobranzas/resumen', { params })
+  getResumen: (params) => api.get('/pagos-cobranzas/resumen', { params }),
+  getCuentasPorCobrar: (params) => api.get('/pagos-cobranzas/cuentas-por-cobrar', { params }),
+  descargarReporteDeudas: (params) => api.get('/pagos-cobranzas/reporte-deudas', { params, responseType: 'blob' }),
+  registrar: (data) => api.post('/pagos-cobranzas', data),
+  anular: (id) => api.delete(`/pagos-cobranzas/${id}`)
 };
 
 export const cuentasPagoAPI = {
   getAll: (params) => api.get('/cuentas-pago', { params }),
-  getById: (id) => api.get(`/cuentas-pago/${id}`)
+  getById: (id) => api.get(`/cuentas-pago/${id}`),
+  create: (data) => api.post('/cuentas-pago', data),
+  update: (id, data) => api.put(`/cuentas-pago/${id}`, data),
+  delete: (id) => api.delete(`/cuentas-pago/${id}`),
+  getResumen: (id, params) => api.get(`/cuentas-pago/${id}/resumen`, { params }),
+  getEstadisticas: (params) => api.get('/cuentas-pago/estadisticas', { params }),
+  registrarMovimiento: (id, data) => api.post(`/cuentas-pago/${id}/movimientos`, data),
+  getMovimientos: (id, params) => api.get(`/cuentas-pago/${id}/movimientos`, { params })
 };
 
 export const listasPreciosAPI = {
   getByCliente: (idCliente) => api.get(`/listas-precios/cliente/${idCliente}`),
-  getCompletasByCliente: (idCliente) => api.get(`/listas-precios/cliente/${idCliente}/completas`)
+  getCompletasByCliente: (idCliente) => api.get(`/listas-precios/cliente/${idCliente}/completas`),
+  getDetalle: (idLista) => api.get(`/listas-precios/${idLista}/detalle`),
+  getHistorial: (idLista) => api.get(`/listas-precios/${idLista}/historial`),
+  create: (data) => api.post('/listas-precios', data),
+  update: (id, data) => api.put(`/listas-precios/${id}`, data),
+  delete: (id) => api.delete(`/listas-precios/${id}`)
 };
 
 export const notificacionesAPI = {
-  getAll: () => api.get('/notificaciones')
+  getAll: () => api.get('/notificaciones'),
+  marcarLeida: (id) => api.put(`/notificaciones/${id}/leida`),
+  marcarTodasLeidas: () => api.put('/notificaciones/marcar-todas-leidas')
 };
 
 export const tipoCambioAPI = {
+  actualizar: () => api.post('/tipo-cambio/actualizar'),
   obtener: () => api.get('/tipo-cambio'),
-  actualizar: () => api.post('/tipo-cambio/actualizar')
+  obtenerHistorial: (params) => api.get('/tipo-cambio/historial', { params }),
+  subirHistorialExcel: (formData) => api.post('/tipo-cambio/historial/upload', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  }),
+  guardarManual: (data) => api.post('/tipo-cambio/historial/manual', data)
 };
 
 export const reportesAPI = {
-  getVentas: (params, config = {}) => api.get('/reportes/ventas', { params, ...config })
+  getSireVentas: (params) => api.get('/reportes/sire/ventas', { params }),
+  getSireCompras: (params) => api.get('/reportes/sire/compras', { params }),
+  getVentas: (params, config = {}) => api.get('/reportes/ventas', { params, ...config }),
+
+  descargarVentasPDF: async (params) => {
+    try {
+      const response = await fetch(`${API_URL}/reportes/ventas?${new URLSearchParams({ ...params, format: 'pdf' }).toString()}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${localStorage.getItem('token')}`,
+        }
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({
+          error: 'Error al generar PDF'
+        }));
+        throw new Error(errorData.error || 'Error al generar PDF');
+      }
+
+      const blob = await response.blob();
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `reporte-ventas-${Date.now()}.pdf`;
+
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        document.body.removeChild(link);
+        window.URL.revokeObjectURL(url);
+      }, 100);
+
+      return { success: true };
+    } catch (error) {
+      console.error('Error al descargar PDF reporte ventas:', error);
+      throw error;
+    }
+  }
 };
 
 export const archivosAPI = {
@@ -997,6 +1203,187 @@ export const dispararDescarga = (blob, nombre) => {
   setTimeout(() => window.URL.revokeObjectURL(url), 60000);
 };
 
+const descargarPdfSunat = async (path) => {
+  const response = await fetch(`${API_URL}${path}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+    cache: 'no-store'
+  });
+  if (!response.ok) {
+    let msg = 'No se pudo generar el PDF';
+    try { msg = (await response.json())?.error || msg; } catch {}
+    throw new Error(msg);
+  }
+  const disp = response.headers.get('Content-Disposition') || '';
+  const nombre = decodeURIComponent(
+    (disp.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i)?.[1] || 'documento.pdf').trim()
+  );
+  const blob = await response.blob();
+  dispararDescarga(new File([blob], nombre, { type: 'application/pdf' }), nombre);
+};
+
+const descargarArchivoSunat = async (path, nombreFallback) => {
+  const response = await fetch(`${API_URL}${path}`, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+  });
+  if (!response.ok) {
+    let msg = 'No se pudo descargar el archivo';
+    try { msg = (await response.json())?.error || msg; } catch {}
+    throw new Error(msg);
+  }
+  const disp = response.headers.get('Content-Disposition') || '';
+  const nombre = decodeURIComponent(
+    (disp.match(/filename\*?=(?:UTF-8'')?"?([^";]+)"?/i)?.[1] || nombreFallback).trim()
+  );
+  dispararDescarga(await response.blob(), nombre);
+};
+
+const descargarUrlComoArchivo = async (url, nombreSugerido) => {
+  if (!url) throw new Error('No hay archivo para descargar');
+  const response = await fetch(url);
+  if (!response.ok) throw new Error('No se pudo descargar el archivo');
+  const nombre = nombreSugerido
+    || decodeURIComponent((url.split('?')[0].split('/').pop() || 'documento').trim());
+  dispararDescarga(await response.blob(), nombre);
+};
+
 export const sunatAPI = {
-  ping: () => api.get('/sunat/ping')
+  previewComprobante: (id_orden_venta, lineas, guias_sistema) => api.post('/sunat/comprobantes/preview', {
+    id_orden_venta,
+    ...(Array.isArray(lineas) ? { lineas } : {}),
+    ...(Array.isArray(guias_sistema) ? { guias_sistema } : {})
+  }),
+  emitirFactura: (id_orden_venta, { fecha_emision, observaciones, orden_compra_cliente, guias, lineas, guias_sistema } = {}) =>
+    api.post('/sunat/comprobantes/emitir', {
+      id_orden_venta,
+      ...(fecha_emision ? { fecha_emision } : {}),
+      ...(observaciones !== undefined ? { observaciones } : {}),
+      ...(orden_compra_cliente !== undefined ? { orden_compra_cliente } : {}),
+      ...(Array.isArray(guias) ? { guias } : {}),
+      ...(Array.isArray(lineas) ? { lineas } : {}),
+      ...(Array.isArray(guias_sistema) ? { guias_sistema } : {})
+    }),
+  previewNota: ({ id_factura_ref, tipo, motivo_codigo, modo, items, monto_global, solo_catalogo }) =>
+    api.post('/sunat/comprobantes/notas/preview', {
+      id_factura_ref, tipo, motivo_codigo,
+      ...(modo ? { modo } : {}),
+      ...(Array.isArray(items) ? { items } : {}),
+      ...(monto_global !== undefined ? { monto_global } : {}),
+      ...(solo_catalogo ? { solo_catalogo: true } : {})
+    }),
+  emitirNota: ({ id_factura_ref, tipo, motivo_codigo, modo, items, monto_global, sustento, fecha_emision }) =>
+    api.post('/sunat/comprobantes/notas/emitir', {
+      id_factura_ref, tipo, motivo_codigo,
+      ...(modo ? { modo } : {}),
+      ...(Array.isArray(items) ? { items } : {}),
+      ...(monto_global !== undefined ? { monto_global } : {}),
+      ...(sustento !== undefined ? { sustento } : {}),
+      ...(fecha_emision ? { fecha_emision } : {})
+    }),
+  darDeBaja: (id_factura, motivo) => api.post('/sunat/comprobantes/baja', { id_factura, motivo }),
+  reenviarComprobante: (id, guias) =>
+    api.post(`/sunat/comprobantes/${id}/reenviar`, Array.isArray(guias) ? { guias } : {}),
+  estadoComprobante: (id) => api.get(`/sunat/comprobantes/${id}/estado`),
+  verPdfComprobante: (id) => descargarPdfSunat(`/sunat/comprobantes/${id}/pdf`),
+  descargarArchivoUrl: (url, nombre) => descargarUrlComoArchivo(url, nombre),
+
+  obtenerBlobPdfComprobante: async (id) => {
+    const response = await fetch(`${API_URL}/sunat/comprobantes/${id}/pdf?noupload=1`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+      cache: 'no-store',
+    });
+    if (!response.ok) {
+      let msg = 'No se pudo generar el PDF';
+      try { msg = (await response.json())?.error || msg; } catch {}
+      throw new Error(msg);
+    }
+    return response.blob();
+  },
+  obtenerBlobDesdeUrl: async (url) => {
+    if (!url) throw new Error('Sin archivo');
+    const response = await fetch(url);
+    if (!response.ok) throw new Error('No se pudo descargar el archivo');
+    return response.blob();
+  },
+
+  emitirGuia: (id, payload = {}) => api.post(`/sunat/guias/${id}/emitir`, payload || {}),
+  validarGuia: (id) => api.get(`/sunat/guias/${id}/validar`),
+  estadoGuia: (id) => api.get(`/sunat/guias/${id}/estado`),
+  confirmarBajaGuia: (id, datos) => api.post(`/sunat/guias/${id}/baja/confirmar`, datos),
+  verPdfGuia: (id) => descargarPdfSunat(`/sunat/guias/${id}/pdf`),
+  verPdfGuiaEmision: (id, idEmision) => descargarPdfSunat(`/sunat/guias/${id}/pdf?emision=${idEmision}`),
+  descargarXmlGuia: (id) => descargarArchivoSunat(`/sunat/guias/${id}/archivos/xml`, 'guia.xml'),
+  descargarCdrGuia: (id) => descargarArchivoSunat(`/sunat/guias/${id}/archivos/cdr`, 'cdr.zip'),
+
+  monitor: () => api.get('/sunat/monitor'),
+
+  trazabilidadComprobantes: (filtros = {}) => {
+    const params = new URLSearchParams();
+    Object.entries(filtros).forEach(([k, v]) => { if (v) params.append(k, v); });
+    return api.get(`/sunat/trazabilidad/comprobantes?${params.toString()}`);
+  },
+  trazabilidadGuias: (filtros = {}) => {
+    const params = new URLSearchParams();
+    Object.entries(filtros).forEach(([k, v]) => { if (v) params.append(k, v); });
+    return api.get(`/sunat/trazabilidad/guias?${params.toString()}`);
+  },
+
+  consultarVentasSire: (periodo, refrescar = false) => api.get(
+    `/sunat/ventas/sire?periodo=${encodeURIComponent(periodo)}${refrescar ? '&refrescar=1' : ''}`,
+    { timeout: 180000 }
+  ),
+  descargarVentasSireExcel: async (periodo, claves) => {
+    const response = await fetch(`${API_URL}/sunat/ventas/sire/excel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify({ periodo, claves })
+    });
+    if (!response.ok) {
+      let msg = 'No se pudo generar el Excel';
+      try { msg = (await response.json())?.error || msg; } catch {}
+      throw new Error(msg);
+    }
+    dispararDescarga(await response.blob(), `ventas-sire-${periodo}.xlsx`);
+    return { success: true };
+  },
+
+  listarComprasSunat: (periodo) => api.get(`/sunat/compras/periodo?periodo=${encodeURIComponent(periodo)}`),
+  descargarComprasExcel: async (periodo, claves) => {
+    const response = await fetch(`${API_URL}/sunat/compras/periodo/excel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify({ periodo, claves })
+    });
+    if (!response.ok) {
+      let msg = 'No se pudo generar el Excel';
+      try { msg = (await response.json())?.error || msg; } catch {}
+      throw new Error(msg);
+    }
+    dispararDescarga(await response.blob(), `compras-sunat-${periodo}.xlsx`);
+    return { success: true };
+  },
+  obtenerComprobanteCompra: ({ ruc, tipo, serie, numero }) => {
+    const qs = new URLSearchParams({ ruc, tipo, serie, numero }).toString();
+    return api.get(`/sunat/compras/comprobante?${qs}`);
+  },
+  obtenerBlobExcelCompras: async (periodo, glosas, claves) => {
+    const response = await fetch(`${API_URL}/sunat/compras/periodo/excel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json' },
+      cache: 'no-store',
+      body: JSON.stringify({ periodo, glosas, claves })
+    });
+    if (!response.ok) {
+      let msg = 'No se pudo generar el Excel';
+      try { msg = (await response.json())?.error || msg; } catch {}
+      throw new Error(msg);
+    }
+    return response.blob();
+  },
+
+  ping: () => api.get('/sunat/ping'),
 };

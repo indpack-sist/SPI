@@ -17,6 +17,7 @@ export const api = axios.create({
   }
 });
 
+// NOTA: Si tu interceptor de request tiene líneas previas antes del return config, consérvalas.
 api.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem('token');
@@ -45,57 +46,8 @@ api.interceptors.response.use(
     return response;
   },
   (error) => {
-    if (!error.response) {
-      console.error('Error de red:', error.message);
-      return Promise.reject({
-        message: 'Error de conexión con el servidor',
-        error: error.message
-      });
-    }
-
-    const { status, data } = error.response;
-
-    if (data instanceof Blob && data.type.startsWith('application/json')) {
-      return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => {
-          try {
-            const jsonData = JSON.parse(reader.result);
-            console.error(`Error ${status}:`, jsonData.error || 'Error en descarga');
-            reject({
-              ...jsonData,
-              status,
-              message: jsonData.error || 'Error en descarga'
-            });
-          } catch {
-            reject({ error: 'Error al procesar respuesta del servidor' });
-          }
-        };
-        reader.onerror = () => reject({ error: 'Error al leer el error del servidor' });
-        reader.readAsText(data);
-      });
-    }
-
-    const esTokenExpirado = status === 401 && data?.code === 'TOKEN_EXPIRED';
-    const esUsuarioInactivo = status === 401 && ['USER_INACTIVE', 'ACCOUNT_DISABLED'].includes(data?.code);
-    const esSesionInvalida = esTokenExpirado || esUsuarioInactivo;
-
-    if (esSesionInvalida) {
-      console.log('Sesión inválida/expirada - cerrando sesión. Código:', data?.code);
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-
-      if (!window.location.pathname.includes('/login')) {
-        console.log('Redirigiendo a login...');
-        window.location.replace('/login');
-      }
-
-      return Promise.reject({
-        ...data,
-        status: 401,
-        sessionExpired: true
-      });
-    }
+    const status = error.response?.status;
+    const data = error.response?.data;
 
     if (esHtmlString(data)) {
       return Promise.reject({
@@ -123,64 +75,30 @@ api.interceptors.response.use(
         console.error(`Error ${status}:`, data?.error || error.message);
     }
 
-    return Promise.reject(error.response.data);
+    return Promise.reject(error.response?.data || error);
   }
 );
 
-export const authAPI = {
-  login: (credentials) => api.post('/auth/login', credentials),
-  verificarToken: () => api.get('/auth/verificar'),
-  cambiarPassword: (id_empleado, data) => api.put(`/auth/cambiar-password/${id_empleado}`, data)
-};
-
-export const empleadosAPI = {
-  getAll: (params) => api.get('/empleados', { params }),
-  getConductores: () => api.get('/empleados/conductores'),
-  getById: (id) => api.get(`/empleados/${id}`),
-  getByRol: (rol) => api.get(`/empleados/rol/${rol}`),
-  validarDNI: (dni) => api.get(`/empleados/validar-dni/${dni}`),
-  validarEmail: (email) => api.get(`/empleados/validar-email/${encodeURIComponent(email)}`),
-  create: (data) => api.post('/empleados', data),
-  update: (id, data) => api.put(`/empleados/${id}`, data),
-  reemplazar: (id, data) => api.post(`/empleados/${id}/reemplazar`, data),
-  delete: (id) => api.delete(`/empleados/${id}`),
-  getClientesAsignados: (id) => api.get(`/empleados/${id}/clientes-asignados`),
-  updateClientesAsignados: (id, data) => api.put(`/empleados/${id}/clientes-asignados`, data),
-};
-
-export const flotaAPI = {
-  getAll: (params) => api.get('/flota', { params }),
-  getById: (id) => api.get(`/flota/${id}`),
-  getDisponibles: () => api.get('/flota/disponibles'),
-  getParaOrdenes: () => api.get('/flota/para-ordenes'),
-  create: (data) => api.post('/flota', data),
-  update: (id, data) => api.put(`/flota/${id}`, data),
-  delete: (id) => api.delete(`/flota/${id}`),
-};
-
-export const proveedoresAPI = {
-  getAll: (params) => api.get('/proveedores', { params }),
-  getById: (id) => api.get(`/proveedores/${id}`),
-  getByRuc: (ruc) => api.get(`/proveedores/ruc/${ruc}`),
-  validarRUC: (ruc) => api.get(`/proveedores/validar-ruc/${ruc}`),
-  create: (data) => api.post('/proveedores', data),
-  update: (id, data) => api.put(`/proveedores/${id}`, data),
-  delete: (id) => api.delete(`/proveedores/${id}`),
+export const dispararDescarga = (blob, nombre) => {
+  const url = window.URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = nombre;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => window.URL.revokeObjectURL(url), 60000);
 };
 
 export const clientesAPI = {
   getAll: (params) => api.get('/clientes', { params }),
-  search: (query) => api.get('/clientes', { params: { search: query } }),
   getById: (id) => api.get(`/clientes/${id}`),
-  getByRuc: (ruc) => api.get(`/clientes/ruc/${ruc}`),
-  validarRUC: (ruc) => api.get(`/clientes/validar-ruc/${ruc}`),
-  validarDNI: (dni) => api.get(`/clientes/validar-dni/${dni}`),
   create: (data) => api.post('/clientes', data),
   update: (id, data) => api.put(`/clientes/${id}`, data),
   delete: (id) => api.delete(`/clientes/${id}`),
-  getHistorialCotizaciones: (id) => api.get(`/clientes/${id}/cotizaciones`),
   getHistorialOrdenesVenta: (id) => api.get(`/clientes/${id}/ordenes-venta`),
-  getEstadoCredito: (id, excluirOrden) => api.get(`/clientes/${id}/credito`, excluirOrden ? { params: { excluir_orden: excluirOrden } } : undefined),
+  getEstadoCredito: (id, excluirOrden) =>
+    api.get(`/clientes/${id}/credito`, excluirOrden ? { params: { excluir_orden: excluirOrden } } : undefined),
   getHistorialCondicion: (id) => api.get(`/clientes/${id}/historial-condicion`),
   addDireccion: (id, data) => api.post(`/clientes/${id}/direcciones`, data),
   updateDireccion: (idDireccion, data) => api.put(`/clientes/direcciones/${idDireccion}`, data),
@@ -188,114 +106,82 @@ export const clientesAPI = {
 };
 
 export const prospectosAPI = {
-  getAll: (params) => api.get('/prospectos', { params }),
-  getEstadisticas: (params) => api.get('/prospectos/estadisticas', { params }),
-  getFacetas: () => api.get('/prospectos/facetas'),
-  getBarridos: () => api.get('/prospectos/barridos'),
-  getById: (id) => api.get(`/prospectos/${id}`),
-  create: (data) => api.post('/prospectos', data),
-  ingestaLista: (data) => api.post('/prospectos/ingesta-lista', data),
-  update: (id, data) => api.put(`/prospectos/${id}`, data),
-  cambiarEstado: (id, estado) => api.patch(`/prospectos/${id}/estado`, { estado }),
-  asignar: (id, id_empleado) => api.patch(`/prospectos/${id}/asignar`, { id_empleado }),
-  addContacto: (id, data) => api.post(`/prospectos/${id}/contactos`, data),
-  deleteContacto: (idContacto) => api.delete(`/prospectos/contactos/${idContacto}`),
-  convertir: (id, data) => api.post(`/prospectos/${id}/convertir`, data),
-  descartar: (id) => api.patch(`/prospectos/${id}/descartar`),
-  liberar: (id) => api.patch(`/prospectos/${id}/liberar`),
-  excluir: (id, excluido) => api.patch(`/prospectos/${id}/excluir`, { excluido }),
-  delete: (id) => api.delete(`/prospectos/${id}`),
-  padronStats: () => api.get('/prospectos/padron/stats'),
-  descubrirPadron: (data) => api.post('/prospectos/descubrir-padron', data),
-  enriquecer: (id, data) => api.post(`/prospectos/${id}/enriquecer`, data),
-  redescubrir: (id) => api.post(`/prospectos/${id}/redescubrir`),
-  redescubrirMasivo: (data) => api.post('/prospectos/redescubrir-masivo', data),
-  enriquecerMasivo: (data) => api.post('/prospectos/enriquecer-masivo', data),
   buscarRuc: (id) => api.post(`/prospectos/${id}/buscar-ruc`),
   getJobs: () => api.get('/prospectos/jobs'),
   getLotesActivos: () => api.get('/prospectos/lotes-activos'),
+
   exportarExcel: async (params = {}) => {
     const query = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== null && v !== '') query.append(k, v);
     });
+
     const response = await fetch(`${API_URL}/prospectos/export/excel?${query.toString()}`, {
       method: 'GET',
       headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
     });
+
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({ error: 'Error al exportar a Excel' }));
       throw new Error(errorData.error || 'Error al exportar a Excel');
     }
+
     const blob = await response.blob();
     const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    const cd = response.headers.get('Content-Disposition') || '';
-    const match = cd.match(/filename="?([^"]+)"?/);
-    link.download = match ? match[1] : `prospectos-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    link.download = `prospectos-${Date.now()}.xlsx`;
     document.body.appendChild(link);
     link.click();
     setTimeout(() => {
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
     }, 100);
+
     return { success: true };
   }
 };
 
-export const solicitudesCreditoAPI = {
-  create: (data) => api.post('/solicitudes-credito', data, {
-    headers: { 'Content-Type': 'multipart/form-data' }
-  }),
-  getAll: (params) => api.get('/solicitudes-credito', { params }),
-  getPendientes: () => api.get('/solicitudes-credito/pendientes'),
-  getById: (id) => api.get(`/solicitudes-credito/${id}`),
-  aprobar: (id, data) => api.put(`/solicitudes-credito/${id}/aprobar`, data),
-  rechazar: (id, data) => api.put(`/solicitudes-credito/${id}/rechazar`, data),
-  getHistorialCliente: (id) => api.get(`/solicitudes-credito/cliente/${id}`)
-};
-
 export const productosAPI = {
-  getAll: (params) => api.get('/productos', { params }),
-  getById: (id) => api.get(`/productos/${id}`),
-  getAllConCosto: (params) => api.get('/productos/con-costo', { params }),
-  getTiposInventario: () => api.get('/productos/tipos-inventario'),
-  getCategorias: () => api.get('/productos/categorias'),
   create: (data) => api.post('/productos', data),
   update: (id, data) => api.put(`/productos/${id}`, data),
   delete: (id) => api.delete(`/productos/${id}`),
+
   getHistorialMovimientos: (id, params) => api.get(`/productos/${id}/historial-movimientos`, { params }),
   getHistorialCompras: (id, params) => api.get(`/productos/${id}/historial-compras`, { params }),
   getCompromisos: (id) => api.get(`/productos/${id}/compromisos`),
+
   getRecetasByProducto: (id) => api.get(`/productos/${id}/recetas`),
   getDetalleReceta: (idReceta) => api.get(`/productos/recetas/${idReceta}/detalle`),
   createReceta: (data) => api.post('/productos/recetas', data),
   updateReceta: (idReceta, data) => api.put(`/productos/recetas/${idReceta}`, data),
   deleteReceta: (idReceta) => api.delete(`/productos/recetas/${idReceta}`),
   duplicarReceta: (idReceta, data) => api.post(`/productos/recetas/${idReceta}/duplicar`, data),
+
   createRecetaItem: (data) => api.post('/productos/recetas/items', data),
   updateRecetaItem: (id, data) => api.put(`/productos/recetas/items/${id}`, data),
   deleteRecetaItem: (id) => api.delete(`/productos/recetas/items/${id}`),
-  calcularCUPDesdeReceta: (id) => api.get(`/productos/${id}/calcular-cup-receta`),
-  getEvolucionCUP: (id) => api.get(`/productos/${id}/evolucion-cup`),
+
   ajustes: {
-    realizarConteo: (data) => api.post('/productos/ajustes/conteo-fisico', data),
     getMotivos: () => api.get('/productos/ajustes/motivos'),
     getPorProducto: (id, params) => api.get(`/productos/${id}/ajustes`, { params })
   },
+
   descargarReportePDF: async (id, params = {}) => {
     const query = new URLSearchParams();
     if (params.fecha_inicio) query.append('fecha_inicio', params.fecha_inicio);
     if (params.fecha_fin) query.append('fecha_fin', params.fecha_fin);
+
     const response = await fetch(`${API_URL}/productos/${id}/reporte-pdf?${query.toString()}`, {
       method: 'GET',
       headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
     });
+
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({ error: 'Error al generar el reporte' }));
       throw new Error(errorData.error || 'Error al generar el reporte');
     }
+
     const blob = await response.blob();
     const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -307,20 +193,25 @@ export const productosAPI = {
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
     }, 100);
+
     return { success: true };
   },
+
   descargarReporteXLSX: async (id, params = {}) => {
     const query = new URLSearchParams();
     if (params.fecha_inicio) query.append('fecha_inicio', params.fecha_inicio);
     if (params.fecha_fin) query.append('fecha_fin', params.fecha_fin);
+
     const response = await fetch(`${API_URL}/productos/${id}/reporte-xlsx?${query.toString()}`, {
       method: 'GET',
       headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
     });
+
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({ error: 'Error al generar el reporte' }));
       throw new Error(errorData.error || 'Error al generar el reporte');
     }
+
     const blob = await response.blob();
     const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -332,13 +223,12 @@ export const productosAPI = {
       document.body.removeChild(link);
       window.URL.revokeObjectURL(url);
     }, 100);
+
     return { success: true };
   }
 };
 
 export const entradasAPI = {
-  getAll: (params) => api.get('/inventario/movimientos-entradas', { params }),
-  getById: (id) => api.get(`/inventario/movimientos-entradas/${id}`),
   create: (data) => api.post('/inventario/movimientos-entradas', data),
   update: (id, data) => api.put(`/inventario/movimientos-entradas/${id}`, data),
   delete: (id) => api.delete(`/inventario/movimientos-entradas/${id}`),
@@ -356,15 +246,11 @@ export const entradasAPI = {
     try {
       const response = await fetch(`${API_URL}/inventario/movimientos-entradas/${id}/pdf`, {
         method: 'GET',
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        }
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({
-          error: 'Error al generar PDF'
-        }));
+        const errorData = await response.json().catch(() => ({ error: 'Error al generar PDF' }));
         throw new Error(errorData.error || 'Error al generar PDF');
       }
 
@@ -399,9 +285,7 @@ export const entradasAPI = {
         `${API_URL}/inventario/movimientos-entradas/reportes/control-materia-prima?${query.toString()}`,
         {
           method: 'GET',
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem('token')}`,
-          }
+          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
         }
       );
 
@@ -439,9 +323,7 @@ export const entradasAPI = {
         `${API_URL}/inventario/movimientos-entradas/reportes/control-materia-prima/xlsx?${query.toString()}`,
         {
           method: 'GET',
-          headers: {
-            Authorization: `Bearer ${localStorage.getItem('token')}`,
-          }
+          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
         }
       );
 
@@ -472,9 +354,6 @@ export const entradasAPI = {
 };
 
 export const salidasAPI = {
-  getAll: (params) => api.get('/inventario/movimientos-salidas', { params }),
-  getById: (id) => api.get(`/inventario/movimientos-salidas/${id}`),
-  getTiposMovimiento: () => api.get('/inventario/movimientos-salidas/tipos-movimiento'),
   create: (data) => api.post('/inventario/movimientos-salidas', data),
   update: (id, data) => api.put(`/inventario/movimientos-salidas/${id}`, data),
   delete: (id) => api.delete(`/inventario/movimientos-salidas/${id}`),
@@ -483,15 +362,11 @@ export const salidasAPI = {
     try {
       const response = await fetch(`${API_URL}/inventario/movimientos-salidas/${id}/pdf`, {
         method: 'GET',
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        }
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({
-          error: 'Error al generar PDF'
-        }));
+        const errorData = await response.json().catch(() => ({ error: 'Error al generar PDF' }));
         throw new Error(errorData.error || 'Error al generar PDF');
       }
 
@@ -519,27 +394,23 @@ export const salidasAPI = {
 };
 
 export const transferenciasAPI = {
-  getAll: (params) => api.get('/inventario/transferencias', { params }),
   getById: (id) => api.get(`/inventario/transferencias/${id}`),
   create: (data) => api.post('/inventario/transferencias', data),
   delete: (id) => api.delete(`/inventario/transferencias/${id}`),
 
-  getProductosDisponibles: (params) => api.get(`/inventario/transferencias/productos-disponibles?${new URLSearchParams(params).toString()}`),
+  getProductosDisponibles: (params) =>
+    api.get(`/inventario/transferencias/productos-disponibles?${new URLSearchParams(params).toString()}`),
   getResumenStock: () => api.get('/inventario/transferencias/resumen-stock'),
 
   generarPDF: async (id) => {
     try {
       const response = await fetch(`${API_URL}/inventario/transferencias/${id}/pdf`, {
         method: 'GET',
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        }
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({
-          error: 'Error al generar PDF'
-        }));
+        const errorData = await response.json().catch(() => ({ error: 'Error al generar PDF' }));
         throw new Error(errorData.error || 'Error al generar PDF');
       }
 
@@ -577,9 +448,7 @@ export const inventarioAPI = {
 
     const response = await fetch(`${API_URL}/inventario/kardex/pdf?${query.toString()}`, {
       method: 'GET',
-      headers: {
-        Authorization: `Bearer ${localStorage.getItem('token')}`,
-      }
+      headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
     });
 
     if (!response.ok) {
@@ -611,9 +480,7 @@ export const inventarioAPI = {
 
     const response = await fetch(`${API_URL}/inventario/kardex/xlsx?${query.toString()}`, {
       method: 'GET',
-      headers: {
-        Authorization: `Bearer ${localStorage.getItem('token')}`,
-      }
+      headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
     });
 
     if (!response.ok) {
@@ -643,12 +510,7 @@ export const dashboard = {
   getClientes: (params) => api.get('/clientes', { params }),
   getVentasPorCliente: (params) => api.get('/dashboard/ventas-cliente', { params }),
   getInventarioValorizado: (params) => api.get('/dashboard/inventario-valorizado', { params }),
-  getProductosConCosto: () => api.get('/dashboard/productos-costo'),
-  getEstadisticasMovimientos: (params) => api.get('/dashboard/estadisticas-movimientos', { params }),
-  getProduccionFinalizada: (params) => api.get('/dashboard/produccion-finalizada', { params }),
-  getTopProductos: (params) => api.get('/dashboard/top-productos', { params }),
-  getTipoCambio: (params) => api.get('/dashboard/tipo-cambio', { params }),
-  actualizarTipoCambio: (params) => api.get('/dashboard/tipo-cambio/actualizar', { params })
+  getProductosConCosto: () => api.get('/dashboard/productos-costo')
 };
 
 export const ordenesProduccionAPI = {
@@ -685,15 +547,11 @@ export const ordenesProduccionAPI = {
     try {
       const response = await fetch(`${API_URL}/produccion/ordenes/${id}/pdf`, {
         method: 'GET',
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        }
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({
-          error: 'Error al generar PDF'
-        }));
+        const errorData = await response.json().catch(() => ({ error: 'Error al generar PDF' }));
         throw new Error(errorData.error || 'Error al generar PDF');
       }
 
@@ -721,15 +579,11 @@ export const ordenesProduccionAPI = {
     try {
       const response = await fetch(`${API_URL}/produccion/ordenes/${id}/hoja-ruta`, {
         method: 'GET',
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        }
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({
-          error: 'Error al generar Hoja de Ruta'
-        }));
+        const errorData = await response.json().catch(() => ({ error: 'Error al generar Hoja de Ruta' }));
         throw new Error(errorData.error || 'Error al generar Hoja de Ruta');
       }
 
@@ -741,7 +595,8 @@ export const ordenesProduccionAPI = {
     }
   },
 
-  subirAdjunto: (id, formData) => api.post(`/produccion/ordenes/${id}/adjuntos`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
+  subirAdjunto: (id, formData) =>
+    api.post(`/produccion/ordenes/${id}/adjuntos`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
   getAdjuntos: (id) => api.get(`/produccion/ordenes/${id}/adjuntos`),
   eliminarAdjunto: (idAdjunto) => api.delete(`/produccion/ordenes/adjuntos/${idAdjunto}`)
 };
@@ -756,7 +611,8 @@ export const incidenciasAPI = {
   getPorProducto: (idProducto) => api.get(`/calidad/incidencias/producto/${idProducto}`),
   getTipos: () => api.get('/calidad/incidencias/auxiliar/tipos'),
 
-  subirAdjunto: (id, formData) => api.post(`/calidad/incidencias/${id}/adjuntos`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
+  subirAdjunto: (id, formData) =>
+    api.post(`/calidad/incidencias/${id}/adjuntos`, formData, { headers: { 'Content-Type': 'multipart/form-data' } }),
   getAdjuntos: (id) => api.get(`/calidad/incidencias/${id}/adjuntos`),
   eliminarAdjunto: (idAdjunto) => api.delete(`/calidad/incidencias/adjuntos/${idAdjunto}`)
 };
@@ -792,9 +648,7 @@ export const cotizacionesAPI = {
     const token = localStorage.getItem('token');
     return api.get(`/cotizaciones/${id}/pdf`, {
       responseType: 'blob',
-      headers: {
-        Authorization: `Bearer ${token}`
-      }
+      headers: { Authorization: `Bearer ${token}` }
     });
   }
 };
@@ -832,15 +686,11 @@ export const ordenesVentaAPI = {
   getById: (id) => api.get(`/ordenes-venta/${id}`),
 
   create: (data) => api.post('/ordenes-venta', data, {
-    headers: {
-      'Content-Type': 'multipart/form-data'
-    }
+    headers: { 'Content-Type': 'multipart/form-data' }
   }),
 
   update: (id, data) => api.put(`/ordenes-venta/${id}`, data, {
-    headers: {
-      'Content-Type': 'multipart/form-data'
-    }
+    headers: { 'Content-Type': 'multipart/form-data' }
   }),
 
   rectificarCantidad: (id, data) => api.put(`/ordenes-venta/${id}/rectificar`, data),
@@ -897,31 +747,20 @@ export const ordenesVentaAPI = {
   eliminarFactura: (id, idFactura, data) => api.delete(`/ordenes-venta/${id}/facturas/${idFactura}`, { data }),
   getHistorialFacturasAnuladas: (id) => api.get(`/ordenes-venta/${id}/facturas-anuladas`),
 
-  descargarPDF: (id, tipo = 'orden') => {
-    return api.get(`/ordenes-venta/${id}/pdf`, {
-      params: { tipo },
-      responseType: 'blob'
-    });
-  },
+  descargarPDF: (id, tipo = 'orden') =>
+    api.get(`/ordenes-venta/${id}/pdf`, { params: { tipo }, responseType: 'blob' }),
 
-  descargarPDFGuiaInterna: (id) => {
-    return api.get(`/ordenes-venta/${id}/pdf-guia-interna`, {
-      responseType: 'blob'
-    });
-  },
+  descargarPDFGuiaInterna: (id) =>
+    api.get(`/ordenes-venta/${id}/pdf-guia-interna`, { responseType: 'blob' }),
 
-  descargarPDFGuiaInternaSalida: (id, idSalida) => {
-    return api.get(`/ordenes-venta/${id}/salidas/${idSalida}/pdf-guia-interna`, {
-      responseType: 'blob'
-    });
-  },
+  descargarPDFGuiaInternaSalida: (id, idSalida) =>
+    api.get(`/ordenes-venta/${id}/salidas/${idSalida}/pdf-guia-interna`, { responseType: 'blob' }),
 
-  descargarPDFDespacho: (id, idSalida, incluirValores = false) => {
-    return api.get(`/ordenes-venta/${id}/salidas/${idSalida}/pdf`, {
+  descargarPDFDespacho: (id, idSalida, incluirValores = false) =>
+    api.get(`/ordenes-venta/${id}/salidas/${idSalida}/pdf`, {
       params: incluirValores ? { valores: 1 } : {},
       responseType: 'blob'
-    });
-  },
+    }),
 
   getConductores: () => api.get('/ordenes-venta/catalogo/conductores'),
   getVehiculos: () => api.get('/ordenes-venta/catalogo/vehiculos'),
@@ -963,7 +802,6 @@ export const guiasRemisionAPI = {
   despachar: (id, data = {}) => api.post(`/guias-remision/${id}/despachar`, data),
   marcarEntregada: (id, data = {}) => api.post(`/guias-remision/${id}/entregar`, data),
   actualizarEstado: (id, estado) => api.put(`/guias-remision/${id}/estado`, { estado }),
-
   getEstadisticas: () => api.get('/guias-remision/estadisticas'),
 
   descargarPDF: async (id) => {
@@ -1009,7 +847,6 @@ export const guiasTransportistaAPI = {
   getTransportistasFrecuentes: () => api.get('/guias-transportista/transportistas-frecuentes'),
   getConductoresFrecuentes: () => api.get('/guias-transportista/conductores-frecuentes'),
   getVehiculosFrecuentes: () => api.get('/guias-transportista/vehiculos-frecuentes'),
-
   getEstadisticas: () => api.get('/guias-transportista/estadisticas'),
 
   descargarPDF: async (id) => {
@@ -1074,7 +911,7 @@ export const comprasAPI = {
   descargarPDF: (id) => {
     return api.get(`/compras/${id}/pdf`, {
       responseType: 'blob'
-    }).then((response) => {
+    }).then(response => {
       const url = window.URL.createObjectURL(new Blob([response.data]));
       const link = document.createElement('a');
       link.href = url;
@@ -1151,15 +988,11 @@ export const reportesAPI = {
     try {
       const response = await fetch(`${API_URL}/reportes/ventas?${new URLSearchParams({ ...params, format: 'pdf' }).toString()}`, {
         method: 'GET',
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        }
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
       });
 
       if (!response.ok) {
-        const errorData = await response.json().catch(() => ({
-          error: 'Error al generar PDF'
-        }));
+        const errorData = await response.json().catch(() => ({ error: 'Error al generar PDF' }));
         throw new Error(errorData.error || 'Error al generar PDF');
       }
 
@@ -1187,20 +1020,14 @@ export const reportesAPI = {
 export const archivosAPI = {
   getProxyUrl: (urlCloudinary) => {
     const token = localStorage.getItem('tokenMedia') || localStorage.getItem('token');
-    const params = new URLSearchParams({ url: urlCloudinary, token: token || '' });
-    return `${API_URL}/archivos/pdf-proxy?${params.toString()}`;
-  }
-};
+    const baseUrl = `${API_URL}/archivos/pdf-proxy`;
+    const params = new URLSearchParams({
+      url: urlCloudinary,
+      token: token || ''
+    });
 
-export const dispararDescarga = (blob, nombre) => {
-  const url = window.URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = nombre;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+    return `${baseUrl}?${params.toString()}`;
+  }
 };
 
 const descargarPdfSunat = async (path) => {
@@ -1361,7 +1188,7 @@ export const sunatAPI = {
     if (!response.ok) {
       let msg = 'No se pudo generar el Excel';
       try { msg = (await response.json())?.error || msg; } catch {}
-      throw new Error(msg);
+      throw new Error(errorData.error || 'No se pudo generar el Excel');
     }
     dispararDescarga(await response.blob(), `compras-sunat-${periodo}.xlsx`);
     return { success: true };
@@ -1384,6 +1211,5 @@ export const sunatAPI = {
     }
     return response.blob();
   },
-
-  ping: () => api.get('/sunat/ping'),
+  ping: () => api.get('/sunat/ping')
 };

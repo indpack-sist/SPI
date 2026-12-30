@@ -102,7 +102,13 @@ export const clientesAPI = {
   getHistorialCondicion: (id) => api.get(`/clientes/${id}/historial-condicion`),
   addDireccion: (id, data) => api.post(`/clientes/${id}/direcciones`, data),
   updateDireccion: (idDireccion, data) => api.put(`/clientes/direcciones/${idDireccion}`, data),
-  deleteDireccion: (idDireccion) => api.delete(`/clientes/direcciones/${idDireccion}`)
+  deleteDireccion: (idDireccion) => api.delete(`/clientes/direcciones/${idDireccion}`),
+
+  search: (query) => api.get('/clientes', { params: { search: query } }),
+  getByRuc: (ruc) => api.get(`/clientes/ruc/${ruc}`),
+  validarRUC: (ruc) => api.get(`/clientes/validar-ruc/${ruc}`),
+  validarDNI: (dni) => api.get(`/clientes/validar-dni/${dni}`),
+  getHistorialCotizaciones: (id) => api.get(`/clientes/${id}/cotizaciones`)
 };
 
 export const empleadosAPI = {
@@ -165,7 +171,31 @@ export const prospectosAPI = {
     }, 100);
 
     return { success: true };
-  }
+  },
+
+  getAll: (params) => api.get('/prospectos', { params }),
+  getEstadisticas: (params) => api.get('/prospectos/estadisticas', { params }),
+  getFacetas: () => api.get('/prospectos/facetas'),
+  getBarridos: () => api.get('/prospectos/barridos'),
+  getById: (id) => api.get(`/prospectos/${id}`),
+  create: (data) => api.post('/prospectos', data),
+  ingestaLista: (data) => api.post('/prospectos/ingesta-lista', data),
+  update: (id, data) => api.put(`/prospectos/${id}`, data),
+  cambiarEstado: (id, estado) => api.patch(`/prospectos/${id}/estado`, { estado }),
+  asignar: (id, id_empleado) => api.patch(`/prospectos/${id}/asignar`, { id_empleado }),
+  addContacto: (id, data) => api.post(`/prospectos/${id}/contactos`, data),
+  deleteContacto: (idContacto) => api.delete(`/prospectos/contactos/${idContacto}`),
+  convertir: (id, data) => api.post(`/prospectos/${id}/convertir`, data),
+  descartar: (id) => api.patch(`/prospectos/${id}/descartar`),
+  liberar: (id) => api.patch(`/prospectos/${id}/liberar`),
+  excluir: (id, excluido) => api.patch(`/prospectos/${id}/excluir`, { excluido }),
+  delete: (id) => api.delete(`/prospectos/${id}`),
+  padronStats: () => api.get('/prospectos/padron/stats'),
+  descubrirPadron: (data) => api.post('/prospectos/descubrir-padron', data),
+  enriquecer: (id, data) => api.post(`/prospectos/${id}/enriquecer`, data),
+  redescubrir: (id) => api.post(`/prospectos/${id}/redescubrir`),
+  redescubrirMasivo: (data) => api.post('/prospectos/redescubrir-masivo', data),
+  enriquecerMasivo: (data) => api.post('/prospectos/enriquecer-masivo', data)
 };
 
 export const productosAPI = {
@@ -251,7 +281,15 @@ export const productosAPI = {
     }, 100);
 
     return { success: true };
-  }
+  },
+
+  getAll: (params) => api.get('/productos', { params }),
+  getById: (id) => api.get(`/productos/${id}`),
+  getAllConCosto: (params) => api.get('/productos/con-costo', { params }),
+  getTiposInventario: () => api.get('/productos/tipos-inventario'),
+  getCategorias: () => api.get('/productos/categorias'),
+  calcularCUPDesdeReceta: (id) => api.get(`/productos/${id}/calcular-cup-receta`),
+  getEvolucionCUP: (id) => api.get(`/productos/${id}/evolucion-cup`)
 };
 
 export const entradasAPI = {
@@ -376,7 +414,10 @@ export const entradasAPI = {
       console.error('Error al descargar Control de Materia Prima (Excel):', error);
       throw error;
     }
-  }
+  },
+
+  getAll: (params) => api.get('/inventario/movimientos-entradas', { params }),
+  getById: (id) => api.get(`/inventario/movimientos-entradas/${id}`)
 };
 
 export const salidasAPI = {
@@ -416,7 +457,11 @@ export const salidasAPI = {
     }
   },
 
-  getTiposInventario: () => api.get('/productos/tipos-inventario')
+  getTiposInventario: () => api.get('/productos/tipos-inventario'),
+
+  getAll: (params) => api.get('/inventario/movimientos-salidas', { params }),
+  getById: (id) => api.get(`/inventario/movimientos-salidas/${id}`),
+  getTiposMovimiento: () => api.get('/inventario/movimientos-salidas/tipos-movimiento')
 };
 
 export const transferenciasAPI = {
@@ -460,7 +505,9 @@ export const transferenciasAPI = {
     }
   },
 
-  getTiposInventario: () => api.get('/productos/tipos-inventario')
+  getTiposInventario: () => api.get('/productos/tipos-inventario'),
+
+  getAll: (params) => api.get('/inventario/transferencias', { params })
 };
 
 export const inventarioAPI = {
@@ -536,7 +583,13 @@ export const dashboard = {
   getClientes: (params) => api.get('/clientes', { params }),
   getVentasPorCliente: (params) => api.get('/dashboard/ventas-cliente', { params }),
   getInventarioValorizado: (params) => api.get('/dashboard/inventario-valorizado', { params }),
-  getProductosConCosto: () => api.get('/dashboard/productos-costo')
+  getProductosConCosto: () => api.get('/dashboard/productos-costo'),
+
+  getEstadisticasMovimientos: (params) => api.get('/dashboard/estadisticas-movimientos', { params }),
+  getProduccionFinalizada: (params) => api.get('/dashboard/produccion-finalizada', { params }),
+  getTopProductos: (params) => api.get('/dashboard/top-productos', { params }),
+  getTipoCambio: (params) => api.get('/dashboard/tipo-cambio', { params }),
+  actualizarTipoCambio: (params) => api.get('/dashboard/tipo-cambio/actualizar', { params })
 };
 
 export const ordenesProduccionAPI = {
@@ -1245,5 +1298,30 @@ export const authAPI = {
   register: (data) => api.post('/auth/register', data),
   logout: () => api.post('/auth/logout'),
   verify: () => api.get('/auth/verify'),
-  me: () => api.get('/auth/me')
+  me: () => api.get('/auth/me'),
+
+  verificarToken: () => api.get('/auth/verificar'),
+  cambiarPassword: (id_empleado, data) => api.put(`/auth/cambiar-password/${id_empleado}`, data)
+};
+
+export const proveedoresAPI = {
+  getAll: (params) => api.get('/proveedores', { params }),
+  getById: (id) => api.get(`/proveedores/${id}`),
+  getByRuc: (ruc) => api.get(`/proveedores/ruc/${ruc}`),
+  validarRUC: (ruc) => api.get(`/proveedores/validar-ruc/${ruc}`),
+  create: (data) => api.post('/proveedores', data),
+  update: (id, data) => api.put(`/proveedores/${id}`, data),
+  delete: (id) => api.delete(`/proveedores/${id}`)
+};
+
+export const solicitudesCreditoAPI = {
+  create: (data) => api.post('/solicitudes-credito', data, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  }),
+  getAll: (params) => api.get('/solicitudes-credito', { params }),
+  getPendientes: () => api.get('/solicitudes-credito/pendientes'),
+  getById: (id) => api.get(`/solicitudes-credito/${id}`),
+  aprobar: (id, data) => api.put(`/solicitudes-credito/${id}/aprobar`, data),
+  rechazar: (id, data) => api.put(`/solicitudes-credito/${id}/rechazar`, data),
+  getHistorialCliente: (id) => api.get(`/solicitudes-credito/cliente/${id}`)
 };
